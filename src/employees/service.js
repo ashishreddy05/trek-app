@@ -27,7 +27,7 @@ async function nextEmployeeId(db) {
 }
 
 const SELECT_EMPLOYEE = `
-  SELECT e.id, e.employee_code, e.name, e.work_email, e.mobile, e.designation,
+  SELECT e.id, e.employee_code, e.name, e.work_email, e.mobile, e.home_city, e.designation,
          e.grade, e.location, e.joining_date, e.status, e.roles,
          e.department_id, d.name AS department_name, d.code AS department_code,
          e.cost_center_id, cc.code AS cost_center_code,
@@ -179,6 +179,7 @@ const UPDATABLE = {
   name: 'name',
   workEmail: 'work_email',
   mobile: 'mobile',
+  homeCity: 'home_city',
   departmentId: 'department_id',
   designation: 'designation',
   grade: 'grade',

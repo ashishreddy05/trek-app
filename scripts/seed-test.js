@@ -84,6 +84,9 @@ try {
   );
 
   await client.query('DELETE FROM login_attempt');
+  await client.query('DELETE FROM notification');
+  await client.query('DELETE FROM ai_usage');
+  await client.query('DELETE FROM ai_setting');
   await client.query('DELETE FROM expense');
   await client.query('DELETE FROM trip');
 

@@ -66,6 +66,8 @@ export const ACTIONS = {
   TRIP_RECONCILE_APPROVE: 'trip.reconcile.approve',
   TRIP_RECONCILE_REJECT: 'trip.reconcile.reject',
   TRIP_SETTLE: 'trip.settle',
+  // ai assistant (settings change only — never the key, never a plan body)
+  AI_SETTINGS_UPDATE: 'ai.settings.update',
   // authz
   AUTHZ_DENIED: 'authz.denied',
 };

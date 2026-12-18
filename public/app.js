@@ -11,6 +11,13 @@
 const requestCache = new Map();
 const inFlight = new Map();
 
+/* The thin bar at the top of the window: visible whenever a real request is
+ * on the wire. Cache hits never move it; the network always does. */
+let requestsInFlight = 0;
+function syncProgress() {
+  document.getElementById('page-progress')?.classList.toggle('show', requestsInFlight > 0);
+}
+
 const api = {
   clearCache() {
     requestCache.clear();
@@ -32,6 +39,8 @@ const api = {
       }
     }
 
+    requestsInFlight++;
+    syncProgress();
     const fetchPromise = (async () => {
       try {
         const res = await fetch(`/api/v1${path}`, {
@@ -52,7 +61,8 @@ const api = {
               activeCameraStream.getTracks().forEach((t) => t.stop());
               activeCameraStream = null;
             }
-            document.querySelectorAll('.drawer-scrim, .man-scrim, .modal-scrim').forEach((s) => s.remove());
+            document.querySelectorAll('.man-scrim, .modal-scrim').forEach((s) => s.remove());
+            document.querySelectorAll('dialog[open]').forEach((d) => d.close());
             principal = null;
             renderLogin('Your session has expired. Please sign in again.');
           }
@@ -67,9 +77,14 @@ const api = {
         if (method === 'GET' && !opts.bypassCache && inFlight.get(path) === fetchPromise) {
           requestCache.set(path, { data: payload, ts: Date.now() });
         }
+        /* A workflow action may have produced a notification for someone —
+         * often the very person clicking. Refresh the bell quietly. */
+        if (method !== 'GET') refreshNotifBadge().catch(() => {});
         return payload;
       } finally {
         inFlight.delete(path);
+        requestsInFlight--;
+        syncProgress();
       }
     })();
 
@@ -141,12 +156,124 @@ function toast(message, bad = false) {
   setTimeout(() => node.remove(), 4200);
 }
 
+/* ============================================================ notifications */
+
+/* The badge is live data, never a cache: it answers "is anyone waiting on me?". */
+async function refreshNotifBadge() {
+  if (!principal) return;
+  try {
+    const { unread } = await api.get('/notifications?unread=1', { bypassCache: true });
+    const count = unread ?? 0;
+    const badge = document.querySelector('[data-notif-badge]');
+    if (badge) {
+      badge.textContent = count > 9 ? '9+' : String(count);
+      badge.classList.toggle('show', count > 0);
+    }
+  } catch { /* the bell is a convenience, never a blocker */ }
+}
+
+/* The bell drawer: what changed that involves me, newest first. Clicking a
+ * row marks it read and opens the thing it is about. */
+function openNotificationsDrawer() {
+  const dlg = el(`
+    <dialog class="drawer w-480 drawer-dialog" closedby="any" aria-labelledby="notif-drawer-title">
+      <div class="drawer-head">
+        <div class="row-between">
+          <h2 id="notif-drawer-title">Notifications</h2>
+          <div class="row gap-carbon-02">
+            <button class="btn quiet sm" data-mark-all>Mark all read</button>
+            <button class="btn quiet sm" data-close aria-label="Close">✕</button>
+          </div>
+        </div>
+        <p>What changed on your trips, expenses and money.</p>
+      </div>
+      <div class="drawer-body" data-list>
+        <div class="p-carbon-05">${'<div class="skeleton h-10 my-carbon-03"></div>'.repeat(5)}</div>
+      </div>
+    </dialog>`);
+  mountDialog(dlg, { lightDismiss: true, onClosed: () => refreshNotifBadge().catch(() => {}) });
+  const close = () => dlg.close();
+  dlg.querySelector('[data-close]').addEventListener('click', close);
+  const list = dlg.querySelector('[data-list]');
+
+  dlg.querySelector('[data-mark-all]').addEventListener('click', async (e) => {
+    e.currentTarget.disabled = true;
+    try {
+      await api.post('/notifications/read', {});
+      load();
+      refreshNotifBadge().catch(() => {});
+    } catch (err) {
+      toast(err.message, true);
+      e.currentTarget.disabled = false;
+    }
+  });
+
+  async function load() {
+    try {
+      const { notifications } = await api.get('/notifications', { bypassCache: true });
+      if (!notifications.length) {
+        list.replaceChildren(el(`
+          <div class="empty">
+            <h3>Nothing yet</h3>
+            <p>Approvals, funds and decisions that involve you land here.</p>
+          </div>`));
+        return;
+      }
+      list.replaceChildren(el(`<div data-rows></div>`));
+      const rows = list.querySelector('[data-rows]');
+      for (const n of notifications) {
+        const row = el(`
+          <button class="notif-row${n.read_at ? '' : ' unread'}" type="button">
+            <span class="notif-dot${n.read_at ? '' : ' unread'}${(n.kind === 'trip.submitted' || n.kind === 'expense.submitted' || n.kind === 'reconciliation.submitted') ? ' needs-you' : ''}" aria-hidden="true"></span>
+            <span class="grow">
+              <span class="notif-title">${esc(n.title)}</span>
+              <span class="notif-body">${esc(n.body)}</span>
+              <span class="notif-when">${esc(timeAgo(n.created_at))}</span>
+            </span>
+          </button>`);
+        row.addEventListener('click', async () => {
+          try {
+            if (!n.read_at) await api.post('/notifications/read', { ids: [n.id] });
+            refreshNotifBadge().catch(() => {});
+            if (n.entity_type === 'trip' && n.entity_id) {
+              close();
+              renderTripDetailDrawer(n.entity_id, () => {});
+            } else {
+              row.classList.remove('unread');
+              n.read_at = n.read_at ?? new Date().toISOString();
+            }
+          } catch (err) { toast(err.message, true); }
+        });
+        rows.appendChild(row);
+      }
+    } catch (err) {
+      list.replaceChildren(el(`<div class="empty"><h3>Failed to load</h3><p>${esc(err.message)}</p></div>`));
+    }
+  }
+
+  load();
+}
+
 function fmtDate(iso) {
   if (!iso) return '—';
   const str = String(iso).slice(0, 10);
   const d = new Date(str + 'T00:00:00Z');
   if (Number.isNaN(d.getTime())) return str;
   return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
+}
+
+/* A bell answers "how fresh is this?" — "2h ago" beats a bare date. */
+function timeAgo(iso) {
+  const ms = Date.now() - new Date(iso).getTime();
+  if (Number.isNaN(ms)) return fmtDate(iso);
+  const mins = Math.floor(ms / 60_000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d ago`;
+  return fmtDate(iso);
 }
 
 function fmtWhen(iso) {
@@ -190,6 +317,45 @@ const FOCUSABLE = [
  *                           the trap and hands the focus back to whatever
  *                           opened the dialog.
  */
+/* Mount a native modal <dialog>. The browser brings the top layer, focus
+ * containment, the inert page behind, and Esc / back-gesture dismissal — so
+ * callers write none of that. Light dismiss (press and release outside,
+ * closedby="any" where supported) is opt-in, and forms that hold typed text
+ * must not pass it: a stray click on the backdrop must not discard input. */
+function mountDialog(dlg, { lightDismiss = false, onClosed = null } = {}) {
+  document.body.appendChild(dlg);
+  dlg.addEventListener('close', () => {
+    /* The refresh the caller asked for runs at once; the node leaves the DOM
+     * only after the exit transition settles — removing it immediately
+     * would cut the animation off. Browsers without discrete display
+     * transitions (Firefox, Safari) close instantly, get no animations to
+     * wait for, and remove at once. */
+    onClosed?.();
+    const animations = dlg.getAnimations({ subtree: true });
+    const gone = () => dlg.remove();
+    if (!animations.length) { gone(); return; }
+    Promise.race([
+      Promise.allSettled(animations.map((a) => a.finished)),
+      new Promise((resolve) => setTimeout(resolve, 400)),
+    ]).then(gone);
+  });
+  if (lightDismiss) {
+    /* The guide's fallback for browsers without <dialog closedby>: test the
+     * pointer position, not the target, and require press AND release
+     * outside, so a text-selection drag ending on the backdrop does not
+     * dismiss. */
+    const outside = (e) => {
+      const r = dlg.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    let pressedOutside = false;
+    dlg.addEventListener('pointerdown', (e) => { pressedOutside = outside(e); });
+    dlg.addEventListener('pointerup', (e) => { if (pressedOutside && outside(e)) dlg.close(); });
+  }
+  dlg.showModal();
+  return dlg;
+}
+
 function trapFocus(dialog) {
   const opener = document.activeElement;
 
@@ -270,12 +436,17 @@ async function loadPermissionMatrix() {
 }
 
 /* The options for a currency picker, drawn from the registry. */
+/* One label vocabulary for every currency picker, so nobody meets a bare
+ * code they cannot place: "AED — UAE Dirham (د.إ)". */
+function currencyLabel(c) {
+  const symbol = c.symbol && c.symbol !== c.code ? ` (${c.symbol})` : '';
+  return `${c.code} — ${c.name}${symbol}`;
+}
+
 function currencyOptions(selected) {
-  return currencyRegistry.currencies.map((c) => {
-    const symbol = c.symbol && c.symbol !== c.code ? ` (${c.symbol})` : '';
-    const label = `${c.code} — ${c.name}${symbol}`;
-    return `<option value="${esc(c.code)}"${c.code === selected ? ' selected' : ''}>${esc(label)}</option>`;
-  }).join('');
+  return currencyRegistry.currencies.map((c) =>
+    `<option value="${esc(c.code)}"${c.code === selected ? ' selected' : ''}>${esc(currencyLabel(c))}</option>`
+  ).join('');
 }
 
 /* The currency the reader last asked to see the money in.
@@ -293,9 +464,12 @@ function rememberDisplayCurrency(code) {
 }
 
 /* The user's default departure city / home base for flight searches.
- * Falls back to their profile location if present, else nothing — an assumed
- * origin quietly produces a flight search from the wrong city. */
+ * The employee record on the server is the source of truth (it follows the
+ * user across devices); localStorage is only a legacy fallback. Falls back to
+ * the profile location, else nothing — an assumed origin quietly produces a
+ * flight search from the wrong city. */
 function getHomeCity() {
+  if (principal?.homeCity && principal.homeCity.trim()) return principal.homeCity.trim();
   try {
     const saved = window.localStorage.getItem('trek.homeCity');
     if (saved && saved.trim()) return saved.trim();
@@ -373,6 +547,7 @@ function afterSignIn(p) {
   route = 'dashboard';
   loadCurrencies().catch(() => { /* the pickers fall back to what they have */ });
   loadPermissionMatrix().catch(() => { /* the manual falls back to its prose */ });
+  refreshNotifBadge().catch(() => {});
   renderApp();
   toast(`Signed in as ${p.name} · ${p.departmentName}`);
 }
@@ -587,6 +762,10 @@ function renderApp() {
         </div>
         <nav class="nav"></nav>
         <div class="sidebar-foot">
+          <button class="nav-item" data-notif title="Notifications">
+            <span>Notifications</span>
+            <span class="bell-badge" data-notif-badge aria-label="unread notifications"></span>
+          </button>
           <div class="sidebar-user">
             <div class="nm">${esc(principal.name)}</div>
             <div class="rl">${esc(principal.roles.map((r) => ROLE_LABEL[r] ?? r).join(' · '))}</div>
@@ -627,8 +806,16 @@ function renderApp() {
 
   shell.querySelector('[data-signout]').addEventListener('click', async () => {
     try { await api.post('/auth/logout'); } catch { /* sign out locally regardless */ }
+    /* A drawer left open would show the previous user's data over the next
+     * session — the 401 path removes them for the same reason. */
+    document.querySelectorAll('.man-scrim, .modal-scrim').forEach((s) => s.remove());
+    document.querySelectorAll('dialog[open]').forEach((d) => d.close());
     principal = null;
     renderLogin();
+  });
+
+  shell.querySelector('[data-notif]')?.addEventListener('click', () => {
+    openNotificationsDrawer();
   });
 
   shell.querySelector('[data-manual]')?.addEventListener('click', () => openManual('workflow'));
@@ -851,6 +1038,41 @@ async function mountPreferencesTab(container, token) {
   const currentCurrency = rememberedDisplayCurrency() || currencyRegistry.baseCurrency;
   const currentOrigin = getHomeCity();
 
+  /* AI assistant: bring-your-own-key settings plus a small spend summary.
+   * Both GETs settle — a hiccup on one must not blank the whole tab. */
+  const [aiRes, usageRes] = await Promise.allSettled([
+    api.get('/me/ai-settings'),
+    api.get('/me/ai-usage'),
+  ]);
+  const ai = aiRes.status === 'fulfilled' ? aiRes.value : null;
+  const usage = usageRes.status === 'fulfilled' ? usageRes.value : null;
+  const aiCatalogue = ai?.catalogue ?? [];
+  const serverAcceptsKeys = ai?.serverAcceptsKeys ?? true;
+  const aiStateText = !ai
+    ? 'Could not load your AI settings.'
+    : (ai.settings
+        ? `Configured — ${ai.settings.modelLabel} (key ${ai.settings.keyHint})`
+        : 'Not configured yet');
+  const aiProviderId = ai?.settings?.provider ?? aiCatalogue[0]?.id ?? '';
+  const aiProviderOptions = aiCatalogue
+    .map((c) => `<option value="${esc(c.id)}"${c.id === aiProviderId ? ' selected' : ''}>${esc(c.label)}</option>`)
+    .join('');
+  const aiModelOptions = (aiCatalogue.find((c) => c.id === aiProviderId)?.models ?? [])
+    .map((m) => `<option value="${esc(m.id)}"${m.id === (ai?.settings?.model ?? '') ? ' selected' : ''}>${esc(m.label)}</option>`)
+    .join('');
+  const aiSpend = (v) => `est. $${esc(String(v ?? '0'))}`;
+  const aiUsageHtml = !usage
+    ? '<p class="m-0 type-helper-01">Usage is unavailable right now.</p>'
+    : (usage.totals?.requests
+        ? `<dl class="kv">
+            <dt>Requests (all time)</dt><dd class="tabular">${esc(String(usage.totals.requests ?? 0))}</dd>
+            <dt>Tokens (in + out)</dt><dd class="tabular">${esc(String((usage.totals.promptTokens ?? 0) + (usage.totals.completionTokens ?? 0)))}</dd>
+            <dt>Estimated spend this month</dt><dd class="tabular">${aiSpend(usage.monthCostUsd)}</dd>
+            <dt>Estimated spend (all time)</dt><dd class="tabular">${aiSpend(usage.totals.costUsd)}</dd>
+          </dl>
+          <p class="form-note">Estimated from the provider's published prices — not a bill.</p>`
+        : '<p class="m-0 type-body-01 text-secondary">No assistant calls yet.</p>');
+
   const wrap = el(`
     <div>
       <div class="card p-carbon-06 mb-carbon-05">
@@ -863,6 +1085,38 @@ async function mountPreferencesTab(container, token) {
           <input type="text" data-pref-origin value="${esc(currentOrigin)}" placeholder="e.g. Bengaluru, India">
           <span class="hint">Pre-fills "Departing from" in new trip drafts</span>
         </div>
+      </div>
+
+      <div class="card p-carbon-06 mb-carbon-05" data-ai-card>
+        <h3 class="m-0 mb-carbon-02 type-body-02 strong">AI assistant</h3>
+        <p class="m-0 mb-carbon-04 type-body-01 text-secondary">
+          Bring your own provider key. It is stored encrypted on the server, never shown again, and used only to plan your trips.
+        </p>
+        <p class="m-0 mb-carbon-03 type-body-01${ai?.settings ? ' text-success' : ''}" data-ai-state>${esc(aiStateText)}</p>
+        ${serverAcceptsKeys ? '' : `
+        <div class="notice info mb-carbon-04">
+          This server cannot store provider keys yet — an administrator must set AI_SECRET before the assistant can be configured.
+        </div>`}
+        <div class="${serverAcceptsKeys ? '' : 'hidden'}">
+          <div class="grid-2">
+            <div class="field m-0" data-f="provider">
+              <label>Provider</label>
+              <select data-ai-provider>${aiProviderOptions}</select>
+            </div>
+            <div class="field m-0" data-f="model">
+              <label>Model</label>
+              <select data-ai-model>${aiModelOptions}</select>
+            </div>
+          </div>
+          <div class="field m-0 mt-carbon-04" data-f="apiKey">
+            <label>Provider API key</label>
+            <input type="password" data-ai-key autocomplete="off">
+            <span class="hint">Only the last four characters are ever shown back</span>
+          </div>
+          <button type="button" class="btn sm mt-carbon-04" data-ai-save>Save</button>
+        </div>
+        <h3 class="m-0 mt-carbon-06 mb-carbon-03 type-body-02 strong">Your usage &amp; spend</h3>
+        ${aiUsageHtml}
       </div>
 
       <div class="card p-carbon-06 mb-carbon-05">
@@ -910,10 +1164,17 @@ async function mountPreferencesTab(container, token) {
       </div>
     </div>`);
 
-  wrap.querySelector('[data-pref-origin]')?.addEventListener('change', (e) => {
+  wrap.querySelector('[data-pref-origin]')?.addEventListener('change', async (e) => {
     const val = e.target.value.trim();
-    setHomeCity(val);
-    toast(val ? `Default departure city set to ${val}` : 'Default departure city cleared');
+    try {
+      /* Saved to the employee record so it follows the user across devices. */
+      await api.patch('/me', { homeCity: val || null });
+      principal.homeCity = val || null;
+      setHomeCity(val);
+      toast(val ? `Default departure city set to ${val}` : 'Default departure city cleared');
+    } catch (err) {
+      toast(err.message, true);
+    }
   });
 
   wrap.querySelector('[data-pref-currency]').addEventListener('change', (e) => {
@@ -948,6 +1209,44 @@ async function mountPreferencesTab(container, token) {
       try { localStorage.setItem('trek_pref_motion', val); } catch {}
       toast(`Motion preference set to ${val}`);
     });
+  });
+
+  const aiStateEl = wrap.querySelector('[data-ai-state]');
+  const aiProviderSel = wrap.querySelector('[data-ai-provider]');
+  const aiModelSel = wrap.querySelector('[data-ai-model]');
+  const aiKeyInput = wrap.querySelector('[data-ai-key]');
+  const aiSaveBtn = wrap.querySelector('[data-ai-save]');
+
+  aiProviderSel.addEventListener('change', () => {
+    const models = aiCatalogue.find((c) => c.id === aiProviderSel.value)?.models ?? [];
+    aiModelSel.innerHTML = models
+      .map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`)
+      .join('');
+  });
+
+  aiSaveBtn.addEventListener('click', async () => {
+    aiSaveBtn.disabled = true;
+    try {
+      await api.put('/me/ai-settings', {
+        provider: aiProviderSel.value,
+        model: aiModelSel.value,
+        apiKey: aiKeyInput.value,
+      });
+      /* The plaintext key leaves the page the moment the server takes it. */
+      aiKeyInput.value = '';
+      toast('AI assistant configured');
+      const res = await api.get('/me/ai-settings', { bypassCache: true });
+      showFieldErrors(wrap, {});
+      aiStateEl.textContent = res?.settings
+        ? `Configured — ${res.settings.modelLabel} (key ••••${res.settings.keyHint})`
+        : 'Not configured yet';
+      aiStateEl.classList.toggle('text-success', Boolean(res?.settings));
+    } catch (err) {
+      if (err.fields) showFieldErrors(wrap, err.fields);
+      else toast(err.message, true);
+    } finally {
+      aiSaveBtn.disabled = false;
+    }
   });
 
   if (token !== undefined && token !== settingsTabSeq) return;
@@ -1011,7 +1310,7 @@ function statusPill(status) {
     case 'rejected': return '<span class="pill error">Rejected</span>';
     case 'changes_requested': return '<span class="pill warn">Changes requested</span>';
     case 'active': return '<span class="pill ok">Active</span>';
-    case 'reconciliation_pending': return '<span class="pill warn">Awaiting Finance</span>';
+    case 'reconciliation_pending': return '<span class="pill warn">Awaiting finance</span>';
     case 'reconciled': return '<span class="pill ok">Reconciled</span>';
     case 'closed': return '<span class="pill off">Closed</span>';
     case 'draft':
@@ -1060,7 +1359,7 @@ async function renderTrips(main) {
         <div>
           <div class="row-start gap-carbon-02 v-middle">
             <span class="type-body-02 strong">✈️ Flight &amp; Automotive Field Assistant</span>
-            <span class="pill ok type-label-01">Live Links</span>
+            <span class="pill ok type-label-01">Live links</span>
           </div>
           <div class="type-body-01 text-secondary mt-carbon-01">
             Visiting automotive workshops or clients? Plan flights${homeCity ? ` from ${esc(homeCity)}` : ''}, return travel, hotels, and local dealership clusters for any trip.
@@ -1084,7 +1383,7 @@ async function renderTrips(main) {
           <option value="approved">Approved</option>
           <option value="active">Active</option>
           <option value="rejected">Rejected</option>
-          <option value="reconciliation_pending">Awaiting Finance</option>
+          <option value="reconciliation_pending">Awaiting finance</option>
           <option value="reconciled">Reconciled</option>
           <option value="closed">Closed</option>
         </select>
@@ -1242,6 +1541,9 @@ async function renderTrips(main) {
  * need the whole window, and the action row stays at the bottom of it. */
 async function renderTripFormPage(trip) {
   const isNew = !trip;
+  /* Budget lines proposed by the AI planner; they ride along only when the
+   * draft is created, never when an existing trip is edited. */
+  let aiBudget = null;
 
   /* The currency list comes from the registry, so it is one list for the whole
    * app rather than a copy typed into a dropdown. */
@@ -1257,6 +1559,20 @@ async function renderTripFormPage(trip) {
         <p>Specify travel destination, purpose, and dates.</p>
       </div>
       <form novalidate>
+        ${isNew ? `
+        <button type="button" class="btn sm ghost mb-carbon-05" data-ai-toggle>✨ Plan with AI</button>
+        <div class="card p-carbon-05 mb-carbon-05 hidden" data-ai-plan-card>
+          <h2 class="m-0 mb-carbon-02 type-body-02 strong">Plan with AI</h2>
+          <p class="type-helper-01 m-0 mb-carbon-03">
+            Describe the trip in plain words — cities, dates, who pays what — and the assistant fills this form. You review and edit before anything is saved.
+          </p>
+          <div class="field m-0" data-f="text">
+            <label>Describe the trip</label>
+            <textarea rows="2" data-ai-text placeholder="e.g. Client audit in Dubai first week of January, then Riyadh, back on the 9th, I have ₹20,000 of my own"></textarea>
+          </div>
+          <button type="button" class="btn sm mt-carbon-04" data-ai-plan-btn>Plan draft</button>
+          <div data-ai-notes></div>
+        </div>` : ''}
         <div class="card p-carbon-05 mb-carbon-05">
           <div class="mb-carbon-04">
             <span class="type-caption-01 text-secondary">Quick destination presets:</span>
@@ -1281,7 +1597,7 @@ async function renderTripFormPage(trip) {
             </div>
           </div>
           <div class="field" data-f="currency">
-            <label>Trip Destination Currency <span class="req">*</span></label>
+            <label>Trip destination currency <span class="req">*</span></label>
             <select name="currency">${currencyOptions(tripCurrency)}</select>
             <span class="hint">Primary multi-currency standard for expenses on this trip</span>
           </div>
@@ -1398,6 +1714,46 @@ async function renderTripFormPage(trip) {
   page.querySelector('[data-add-leg]').addEventListener('click', () => addLegRow());
   updateAssistant();
 
+  if (isNew) {
+    const aiCard = form.querySelector('[data-ai-plan-card]');
+    const aiText = form.querySelector('[data-ai-text]');
+    const aiNotes = form.querySelector('[data-ai-notes]');
+    const planBtn = form.querySelector('[data-ai-plan-btn]');
+
+    form.querySelector('[data-ai-toggle]').addEventListener('click', () => {
+      aiCard.classList.toggle('hidden');
+    });
+
+    planBtn.addEventListener('click', async () => {
+      planBtn.disabled = true;
+      planBtn.textContent = 'Planning…';
+      try {
+        const { plan } = await api.post('/ai/plan-trip', { text: aiText.value.trim() });
+        originInput.value = plan.origin ?? '';
+        destInput.value = plan.destination ?? '';
+        form.querySelector('[name="purpose"]').value = plan.purpose ?? '';
+        startInput.value = plan.startDate ? String(plan.startDate).slice(0, 10) : '';
+        endInput.value = plan.endDate ? String(plan.endDate).slice(0, 10) : '';
+        if (plan.currency && [...curSelect.options].some((o) => o.value === plan.currency)) curSelect.value = plan.currency;
+        form.querySelector('[name="ownFundsBase"]').value = plan.ownFundsBase ?? '0.00';
+        legsHost.replaceChildren();
+        for (const leg of plan.legs ?? []) addLegRow({ from: leg.from, to: leg.to, departDate: leg.departDate });
+        aiBudget = plan.budget ?? [];
+        aiNotes.replaceChildren(el(
+          `<p class="form-note">AI proposed ${aiBudget.length} budget lines — they will be added to the draft when you save. You can edit or delete them after.</p>`));
+        for (const w of plan.warnings ?? []) aiNotes.appendChild(el(`<p class="form-note">${esc(w)}</p>`));
+        updateAssistant();
+        toast('Form filled — review before saving');
+      } catch (err) {
+        if (err.fields) showFieldErrors(form, err.fields);
+        else toast(err.message, true);
+      } finally {
+        planBtn.disabled = false;
+        planBtn.textContent = 'Plan draft';
+      }
+    });
+  }
+
   function goBackToTrips() {
     tripFormTrip = null;
     route = 'trips';
@@ -1436,16 +1792,79 @@ async function renderTripFormPage(trip) {
       legs,
     };
 
+    /* An overnight positioning flight can land before the start date and a
+     * return can land after the end, so a leg outside the window is a note,
+     * not a block. */
+    const outsideDates = (payload.startDate && payload.endDate)
+      ? legs.filter((l) => l.departDate && (l.departDate < payload.startDate || l.departDate > payload.endDate)).length
+      : 0;
+
     const saveBtn = page.querySelector('[data-save]');
     saveBtn.disabled = true;
 
     try {
       if (isNew) {
-        await api.post('/trips', payload);
+        const { trip: fresh } = await api.post('/trips', payload);
         toast('Draft trip created');
+        /* Lines proposed by the planner ride along with the new draft; each
+         * call stands alone so one rejected line never sinks the rest. */
+        if (aiBudget?.length) {
+          let added = 0;
+          for (const line of aiBudget) {
+            try {
+              await api.post(`/trips/${fresh.id}/budget`, {
+                category: line.category, description: line.description,
+                amount: line.amount, currency: line.currency,
+              });
+              added++;
+            } catch { /* skip: the user can re-add it by hand */ }
+          }
+          if (added) toast(`${added} proposed budget lines added — review them`);
+        }
       } else {
         await api.patch(`/trips/${trip.id}`, payload);
         toast('Trip draft updated');
+      }
+      if (outsideDates) {
+        toast(`Note: ${outsideDates} leg${outsideDates > 1 ? 's' : ''} dated outside the trip window (${payload.startDate} to ${payload.endDate})`);
+      }
+
+      /* Double-booked dates double-book hotels and budgets. A note, not a
+       * block — the traveller may genuinely be extending the same visit. */
+      if (payload.startDate && payload.endDate) {
+        try {
+          const { data } = await api.get('/trips?scope=own&limit=100', { bypassCache: true });
+          const clash = (data ?? []).find((t) =>
+            t.id !== trip?.id
+            && !['closed', 'rejected'].includes(t.status)
+            && payload.startDate <= String(t.end_date).slice(0, 10)
+            && payload.endDate >= String(t.start_date).slice(0, 10));
+          if (clash) {
+            toast(`Note: these dates overlap your trip to ${clash.destination} (${String(clash.start_date).slice(0, 10)} to ${String(clash.end_date).slice(0, 10)})`);
+          }
+        } catch { /* a note, never a blocker */ }
+      }
+
+      /* A start date in the past is usually a typo'd year. Retroactive
+       * recording is legitimate, so note it rather than block it. The day
+       * is the user's local one — a UTC "today" would call a same-day trip
+       * "past" in the early morning east of UTC. */
+      const today = new Date().toLocaleDateString('sv');
+      if (payload.startDate && payload.startDate < today) {
+        toast(`Note: this trip starts in the past (${payload.startDate})`);
+      }
+
+      /* The multi-city pattern is A→B, B→C, …: legs chain and move forward
+       * in time. A gap can be intentional (a drive between nearby cities),
+       * so this is a note, never a block. */
+      if (legs.length > 1) {
+        const sameCity = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+        const gaps = legs.slice(0, -1)
+          .filter((leg, i) => !sameCity(leg.to, legs[i + 1].from)).length;
+        const backDated = legs.filter((leg, i) =>
+          leg.departDate && legs[i - 1]?.departDate && leg.departDate < legs[i - 1].departDate).length;
+        if (gaps) toast(`Note: ${gaps} leg${gaps > 1 ? 's do' : ' does'} not continue from the previous leg's city`);
+        if (backDated) toast(`Note: ${backDated} leg date${backDated > 1 ? 's are' : ' is'} earlier than the leg before it`);
       }
       goBackToTrips();
     } catch (err) {
@@ -1505,10 +1924,10 @@ const MONEY = (v, c) => `${esc(formatCurrencyAmount(v, c))} ${esc(c ?? '')}`.tri
 
 function renderTripStepper(status) {
   const steps = [
-    { key: 'plan', title: '1. Draft Plan', sub: 'Budget & dates' },
+    { key: 'plan', title: '1. Draft plan', sub: 'Budget & dates' },
     { key: 'approval', title: '2. Approval', sub: 'Manager review' },
     { key: 'funds', title: '3. Funds', sub: 'Disbursement' },
-    { key: 'active', title: '4. On Trip', sub: 'Spend & receipts' },
+    { key: 'active', title: '4. On trip', sub: 'Spend & receipts' },
     { key: 'settlement', title: '5. Settlement', sub: 'Tally & closure' },
   ];
 
@@ -1627,7 +2046,7 @@ function renderAutomotiveTravelCard(trip) {
       <div class="row-between mb-carbon-02">
         <div class="row-start gap-carbon-02 v-middle">
           <span class="type-body-02 strong">✈️ Flight &amp; Travel Planning Assistant</span>
-          <span class="pill ok type-label-01">Live Links</span>
+          <span class="pill ok type-label-01">Live links</span>
         </div>
         <span class="type-caption-01 text-secondary">${esc(dest)}</span>
       </div>
@@ -1658,32 +2077,31 @@ function renderAutomotiveTravelCard(trip) {
 }
 
 async function renderTripDetailDrawer(tripId, onRefresh) {
-  const scrim = el(`
-    <div class="drawer-scrim">
-      <div class="drawer w-720" role="dialog" aria-modal="true">
-        <div class="drawer-head">
-          <div class="row-between">
-            <h2>Trip details</h2>
-            <button class="btn quiet sm" data-close aria-label="Close">✕</button>
-          </div>
-        </div>
-        <div class="drawer-body" data-content>
-          <div class="p-carbon-05">${'<div class="skeleton h-10 my-carbon-03"></div>'.repeat(6)}</div>
+  const dlg = el(`
+    <dialog class="drawer drawer-dialog w-720" aria-labelledby="trip-drawer-title" closedby="any">
+      <div class="drawer-head">
+        <div class="row-between">
+          <h2 id="trip-drawer-title">Trip details</h2>
+          <button class="btn quiet sm" data-close aria-label="Close">✕</button>
         </div>
       </div>
-    </div>`);
+      <div class="drawer-body" data-content>
+        <div class="p-carbon-05">${'<div class="skeleton h-10 my-carbon-03"></div>'.repeat(6)}</div>
+      </div>
+    </dialog>`);
 
-  document.body.appendChild(scrim);
-  const releaseFocus = trapFocus(scrim.querySelector('[role="dialog"]'));
-  const close = () => { releaseFocus(); scrim.remove(); onRefresh(); };
-  scrim.querySelector('[data-close]').addEventListener('click', close);
-  scrim.addEventListener('click', (e) => { if (e.target === scrim) close(); });
+  mountDialog(dlg, { lightDismiss: true, onClosed: onRefresh });
+  const close = () => dlg.close();
+  dlg.querySelector('[data-close]').addEventListener('click', close);
 
-  const bodyEl = scrim.querySelector('[data-content]');
+  const bodyEl = dlg.querySelector('[data-content]');
 
   async function loadDetail() {
     try {
-      const { trip } = await api.get(`/trips/${tripId}`);
+      /* bypassCache: another person may have just acted on this trip (manager
+       * approved, Finance issued funds) and the 10-second GET cache would show
+       * their stale status in a drawer opened to see the current one. */
+      const { trip } = await api.get(`/trips/${tripId}`, { bypassCache: true });
       const content = el(`<div></div>`);
 
       /* What the viewer may DO with this trip. The API decides; this only stops
@@ -1696,6 +2114,7 @@ async function renderTripDetailDrawer(tripId, onRefresh) {
       const canIssueFunds = principal.permissions.includes('trip.fund.manage');
       const canDecideReconciliation = principal.permissions.includes('trip.reconcile.decide');
       const canSettle = principal.permissions.includes('trip.settle');
+      const canDecide = principal.permissions.includes('trip.approve') || principal.permissions.includes('trip.approve.all');
       const isEditable = ['draft', 'changes_requested'].includes(trip.status);
       const isActive = trip.status === 'active';
       const canAddExpenses = isActive && isOwner;
@@ -1732,11 +2151,24 @@ async function renderTripDetailDrawer(tripId, onRefresh) {
             <div class="type-label-01 strong caps text-placeholder mb-carbon-02">Itinerary</div>
             ${trip.legs?.length ? `
               <div class="col gap-carbon-02">
-                ${trip.legs.map((leg, i) => `
+                ${trip.legs.map((leg, i) => {
+                  /* How long this leg's arrival city is held: the next leg's
+                   * departure, or the trip's end for the final city. */
+                  const arrive = leg.depart_date ? String(leg.depart_date).slice(0, 10) : null;
+                  const nextDepart = trip.legs[i + 1]?.depart_date
+                    ? String(trip.legs[i + 1].depart_date).slice(0, 10) : null;
+                  const stay = (arrive && nextDepart)
+                    ? Math.round((new Date(nextDepart) - new Date(arrive)) / 86_400_000)
+                    : (arrive && i === trip.legs.length - 1 && trip.end_date)
+                      ? Math.round((new Date(String(trip.end_date).slice(0, 10)) - new Date(arrive)) / 86_400_000)
+                      : null;
+                  return `
                   <div class="type-body-01">
                     <strong class="mr-carbon-02">${i + 1}.</strong>${esc(leg.from_city)} → ${esc(leg.to_city)}
                     ${leg.depart_date ? `<span class="type-caption-01 text-placeholder ml-carbon-02">${fmtDate(leg.depart_date)}</span>` : ''}
-                  </div>`).join('')}
+                    ${stay > 0 ? `<span class="pill off ml-carbon-02">${stay} day${stay === 1 ? '' : 's'} in ${esc(leg.to_city.split(',')[0])}</span>` : ''}
+                  </div>`;
+                }).join('')}
               </div>` : `
               <div class="type-body-01 text-secondary">Direct: ${esc(trip.origin || '—')} → ${esc(trip.destination)}</div>`}
           </div>
@@ -1773,7 +2205,7 @@ async function renderTripDetailDrawer(tripId, onRefresh) {
               </div>
             ` : `
               <div class="notice info mb-carbon-04">
-                <strong>Budget approved · Awaiting funds:</strong> Your trip budget has been approved${trip.decided_by_name ? ` by <strong>${esc(trip.decided_by_name)}</strong>` : ''}. Management or Finance will issue your travel funds (cash advance or forex card). Once funds are issued, your trip will become Active and you can record expenses.
+                <strong>Budget approved · Awaiting funds:</strong> This trip budget has been approved${trip.decided_by_name ? ` by <strong>${esc(trip.decided_by_name)}</strong>` : ''}. Management or Finance issues the travel funds (cash advance or forex card); once issued, the trip becomes Active and expenses open.
               </div>
             `}
           ` : ''}
@@ -1799,6 +2231,13 @@ async function renderTripDetailDrawer(tripId, onRefresh) {
             ${trip.status === 'reconciled' && canSettle ? `
               <button class="btn sm" data-settle>Settle &amp; close trip</button>
             ` : ''}
+            ${trip.status === 'approved' && canDecide ? `
+              <button class="btn sm ghost" data-reopen-changes title="Reopen for edits — dates moved, plans changed">Request changes</button>
+            ` : ''}
+            ${isOwner && trip.status !== 'draft' ? `
+              <button class="btn sm ghost" data-clone-trip>Duplicate as new draft</button>
+            ` : ''}
+            <a class="btn sm ghost" href="/api/v1/trips/${esc(trip.id)}/statement.csv" download>Download statement</a>
             ${trip.status !== 'draft' && trip.status !== 'changes_requested' && trip.status !== 'active' ? `
               <div class="form-note m-0">
                 ${trip.status === 'submitted' ? 'Trip submitted for manager review. Editing is locked.' : ''}
@@ -1963,11 +2402,11 @@ async function renderTripDetailDrawer(tripId, onRefresh) {
           <div class="row row-wrap gap-carbon-05 type-body-01">
             <div><span class="text-tertiary">Budget</span><br><strong class="tabular">${MONEY(t.budgetBase, trip.base_currency)}</strong></div>
             <div><span class="text-tertiary">Spent</span><br><strong class="tabular">${MONEY(t.actualBase, trip.base_currency)}</strong></div>
-            <div><span class="text-tertiary">Pending</span><br><strong class="tabular">${MONEY(t.pendingBase, trip.base_currency)}</strong></div>
+            <div><span class="text-tertiary">Pending</span><br><strong class="tabular${t.pendingBase !== '0.00' ? ' text-warning' : ''}">${MONEY(t.pendingBase, trip.base_currency)}</strong></div>
             <div><span class="text-tertiary">Own funds</span><br><strong class="tabular">${MONEY(t.ownFundsBase, trip.base_currency)}</strong></div>
             <div><span class="text-tertiary">Requested from company</span><br><strong class="tabular">${MONEY(t.requestedBase, trip.base_currency)}</strong></div>
             <div><span class="text-tertiary">Funds issued</span><br><strong class="tabular">${MONEY(t.fundsBase, trip.base_currency)}</strong></div>
-            <div><span class="text-tertiary">Still to issue</span><br><strong class="tabular">${MONEY(t.fundsRemainingBase, trip.base_currency)}</strong></div>
+            <div><span class="text-tertiary">Still to issue</span><br><strong class="tabular${t.fundsRemainingBase !== '0.00' ? ' text-warning' : ''}">${MONEY(t.fundsRemainingBase, trip.base_currency)}</strong></div>
           </div>
         </div>`));
 
@@ -2044,6 +2483,9 @@ async function renderTripDetailDrawer(tripId, onRefresh) {
                   <button class="btn quiet sm" data-edit-x title="Edit expense">Edit</button>
                   <button class="btn quiet sm danger" data-del-x title="Delete expense">Delete</button>
                 ` : ''}
+                ${x.status === 'rejected' ? `
+                  <button class="btn quiet sm" data-dup-x title="Copy this expense into a new draft you can fix and resubmit">Duplicate to new draft</button>
+                ` : ''}
               </td>
             </tr>`);
 
@@ -2064,6 +2506,14 @@ async function renderTripDetailDrawer(tripId, onRefresh) {
           xRow.querySelector('[data-edit-x]')?.addEventListener('click', (e) => {
             e.stopPropagation();
             renderExpenseFormDrawer(trip.id, x, loadDetail);
+          });
+
+          /* A rejected expense is a fix, not a retyping exercise: the same
+           * facts go into a fresh draft with the manager's reason in view. */
+          xRow.querySelector('[data-dup-x]')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const { id, status, ...copy } = x;
+            renderExpenseFormDrawer(trip.id, { ...copy, id: undefined }, loadDetail, x.currency);
           });
 
           xRow.querySelector('[data-del-x]')?.addEventListener('click', async (e) => {
@@ -2154,15 +2604,19 @@ async function renderTripDetailDrawer(tripId, onRefresh) {
               loadDetail();
             } catch (err) { toast(err.message, true); e.currentTarget.disabled = false; }
           });
-          recHost.querySelector('[data-rec-reject]')?.addEventListener('click', async (e) => {
-            e.currentTarget.disabled = true;
-            const reason = prompt('What needs to change before this can be approved?');
-            if (reason === null) { e.currentTarget.disabled = false; return; }
-            try {
-              await api.post(`/trips/${trip.id}/reconciliation/decide`, { decision: 'reject', reason });
-              toast('Reconciliation sent back');
-              loadDetail();
-            } catch (err) { toast(err.message, true); e.currentTarget.disabled = false; }
+          recHost.querySelector('[data-rec-reject]')?.addEventListener('click', () => {
+            renderReasonModal({
+              title: 'Send reconciliation back',
+              promptText: 'What needs to change before this can be approved?',
+              confirmLabel: 'Send back',
+              reasonLabel: 'What needs to change',
+              placeholder: 'e.g. The airport transfer receipt is missing',
+              onConfirm: async (reason) => {
+                await api.post(`/trips/${trip.id}/reconciliation/decide`, { decision: 'reject', reason });
+                toast('Reconciliation sent back');
+                loadDetail();
+              },
+            });
           });
         }
       }
@@ -2203,6 +2657,66 @@ async function renderTripDetailDrawer(tripId, onRefresh) {
         openTripForm(trip);
       });
 
+      /* Amending an approved trip: the manager reopens it with a reason, the
+       * traveller edits and resubmits — the same path as a submission sent
+       * back, rather than a frozen trip nobody can fix. */
+      content.querySelector('[data-reopen-changes]')?.addEventListener('click', () => {
+        renderReasonModal({
+          title: `Reopen the approved trip to ${trip.destination}`,
+          promptText: `What should ${trip.employee_name || 'the traveller'} change? The trip returns to them for edits and resubmission.`,
+          confirmLabel: 'Request changes',
+          reasonLabel: 'What needs to change',
+          placeholder: 'e.g. Client moved the meeting — shift the trip to the second week of January',
+          onConfirm: async (reason) => {
+            await api.post(`/trips/${trip.id}/decide`, { decision: 'request_changes', reason });
+            toast('Trip reopened for changes');
+            loadDetail();
+          },
+        });
+      });
+
+      /* Repeat travel is the normal case, not the exception: copy everything
+       * worth retyping into a fresh draft. Dates are the traveller's to pick. */
+      content.querySelector('[data-clone-trip]')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        try {
+          const { trip: fresh } = await api.post('/trips', {
+            origin: trip.origin ?? '',
+            destination: trip.destination,
+            purpose: trip.purpose,
+            currency: trip.currency,
+            ownFundsBase: trip.own_funds_base ?? '0.00',
+            startDate: String(trip.start_date).slice(0, 10),
+            endDate: String(trip.end_date).slice(0, 10),
+            legs: (trip.legs ?? []).map((l) => ({
+              from: l.from_city, to: l.to_city,
+              departDate: l.depart_date ? String(l.depart_date).slice(0, 10) : null,
+            })),
+          });
+          for (const plan of trip.fxPlan ?? []) {
+            await api.put(`/trips/${fresh.id}/forex`, {
+              currency: plan.currency, rateToBase: plan.rate_to_base,
+              cashAmount: plan.cash_amount, cardAmount: plan.card_amount,
+              gstAmount: plan.gst_amount, topupFee: plan.topup_fee, serviceFee: plan.service_fee,
+            }).catch(() => { /* a plan row that will not copy is not a blocker */ });
+          }
+          for (const line of trip.budget ?? []) {
+            await api.post(`/trips/${fresh.id}/budget`, {
+              category: line.category, description: line.description,
+              amount: line.amount, currency: line.currency,
+            }).catch(() => { /* same */ });
+          }
+          const { trip: detail } = await api.get(`/trips/${fresh.id}`, { bypassCache: true });
+          toast('Draft duplicated — update the travel dates');
+          close();
+          openTripForm(detail);
+        } catch (err) {
+          toast(err.message, true);
+          btn.disabled = false;
+        }
+      });
+
       content.querySelector('[data-reconcile]')?.addEventListener('click', async (e) => {
         e.currentTarget.disabled = true;
         try {
@@ -2215,17 +2729,22 @@ async function renderTripDetailDrawer(tripId, onRefresh) {
         }
       });
 
-      content.querySelector('[data-settle]')?.addEventListener('click', async (e) => {
-        e.currentTarget.disabled = true;
-        const note = prompt('Settlement reference or note (optional)') ?? '';
-        try {
-          await api.post(`/trips/${trip.id}/settle`, { note });
-          toast('Trip settled and closed');
-          loadDetail();
-        } catch (err) {
-          toast(err.message, true);
-          e.currentTarget.disabled = false;
-        }
+      content.querySelector('[data-settle]')?.addEventListener('click', () => {
+        renderReasonModal({
+          title: 'Settle & close trip',
+          promptText: 'Settling closes the trip. A reference is optional.',
+          confirmLabel: 'Settle & close trip',
+          reasonLabel: 'Settlement reference or note',
+          placeholder: 'e.g. Bank transfer ref 44882, or cash returned at HO',
+          hint: 'Stored on the settlement record and visible on the trip.',
+          optional: true,
+          confirmClass: '',
+          onConfirm: async (note) => {
+            await api.post(`/trips/${trip.id}/settle`, { note });
+            toast('Trip settled and closed');
+            loadDetail();
+          },
+        });
       });
 
       bodyEl.replaceChildren(content);
@@ -2244,69 +2763,68 @@ async function renderTripDetailDrawer(tripId, onRefresh) {
 /* ---- add-a-budget-line drawer ---- */
 
 function openBudgetLineDrawer(trip, onSaved) {
-  const scrim = el(`
-    <div class="drawer-scrim z-55">
-      <div class="drawer" role="dialog" aria-modal="true">
-        <div class="drawer-head">
-          <h2>Add budget line</h2>
-          <p>One estimated expense. The amount is converted at the trip's rate for that currency.</p>
-        </div>
-        <form class="drawer-body" novalidate>
-          <div class="field" data-f="category">
-            <label>Category <span class="req">*</span></label>
-            <select name="category">
-              <option value="travel">Travel</option>
-              <option value="accommodation">Accommodation</option>
-              <option value="food">Food</option>
-              <option value="visa">Visa</option>
-              <option value="sim_card">SIM card</option>
-              <option value="other">Other</option>
-            </select>
-          </div>
-          <div class="field" data-f="description">
-            <label>Description <span class="req">*</span></label>
-            <input name="description" placeholder="e.g. Flights to Frankfurt, 4 nights hotel" required>
-          </div>
-          <div class="field mb-carbon-03">
-            <a href="https://www.google.com/travel/flights?q=${encodeURIComponent('Flights from ' + getHomeCity() + ' to ' + (trip.destination || '') + ' from ' + (trip.start_date || '') + ' to ' + (trip.end_date || ''))}" target="_blank" rel="noopener" class="type-caption-01 text-interactive medium">
-              ✈️ Search flight fares on Google Flights ↗
-            </a>
-          </div>
-          <div class="grid-2">
-            <div class="field" data-f="amount">
-              <label>Amount <span class="req">*</span></label>
-              <input type="text" name="amount" placeholder="0.00" required>
-              <span class="hint">Exact decimal (e.g. 1250.00)</span>
-            </div>
-            <div class="field" data-f="currency">
-              <label>Currency <span class="req">*</span></label>
-              <select name="currency">${currencyOptions(trip.currency || 'INR')}</select>
-              <span class="hint">Currency for this budget line</span>
-            </div>
-          </div>
-        </form>
-        <div class="drawer-foot">
-          <button class="btn ghost sm" data-cancel>Cancel</button>
-          <button class="btn sm" data-save>Add line</button>
-        </div>
+  const dlg = el(`
+    <dialog class="drawer drawer-dialog" aria-labelledby="budget-drawer-title">
+      <div class="drawer-head">
+        <h2 id="budget-drawer-title">Add budget line</h2>
+        <p>One estimated expense. The amount is converted at the trip's rate for that currency.</p>
       </div>
-    </div>`);
+      <form class="drawer-body" novalidate>
+        <div class="field" data-f="category">
+          <label>Category <span class="req">*</span></label>
+          <select name="category" autofocus>
+            <option value="travel">Travel</option>
+            <option value="accommodation">Accommodation</option>
+            <option value="food">Food</option>
+            <option value="visa">Visa</option>
+            <option value="sim_card">SIM card</option>
+            <option value="other">Other</option>
+          </select>
+        </div>
+        <div class="field" data-f="description">
+          <label>Description <span class="req">*</span></label>
+          <input name="description" placeholder="e.g. Flights to Frankfurt, 4 nights hotel" required>
+        </div>
+        <div class="field mb-carbon-03">
+          <a href="https://www.google.com/travel/flights?q=${encodeURIComponent('Flights from ' + getHomeCity() + ' to ' + (trip.destination || '') + ' from ' + (trip.start_date || '') + ' to ' + (trip.end_date || ''))}" target="_blank" rel="noopener" class="type-caption-01 text-interactive medium">
+            ✈️ Search flight fares on Google Flights ↗
+          </a>
+        </div>
+        <div class="grid-2">
+          <div class="field" data-f="amount">
+            <label>Amount <span class="req">*</span></label>
+            <input type="text" name="amount" placeholder="0.00" required>
+            <span class="hint">Exact decimal (e.g. 1250.00)</span>
+          </div>
+          <div class="field" data-f="currency">
+            <label>Currency <span class="req">*</span></label>
+            <select name="currency">${currencyOptions(trip.currency || 'INR')}</select>
+            <span class="hint">Currency for this budget line</span>
+          </div>
+        </div>
+        <div data-rate-offer></div>
+      </form>
+      <div class="drawer-foot">
+        <button class="btn ghost sm" data-cancel>Cancel</button>
+        <button class="btn sm" data-save>Add line</button>
+      </div>
+    </dialog>`);
 
-  document.body.appendChild(scrim);
-  const releaseFocus = trapFocus(scrim.querySelector('[role="dialog"]'));
-  const close = () => { releaseFocus(); scrim.remove(); };
-  scrim.querySelector('[data-cancel]').addEventListener('click', close);
-  scrim.addEventListener('click', (e) => { if (e.target === scrim) close(); });
+  mountDialog(dlg, { lightDismiss: false });
+  const close = () => dlg.close();
+  dlg.querySelector('[data-cancel]').addEventListener('click', close);
 
-  const form = scrim.querySelector('form');
-  scrim.querySelector('[data-save]').addEventListener('click', async () => {
+  const form = dlg.querySelector('form');
+  dlg.querySelector('[data-save]').addEventListener('click', async () => {
     const payload = {
       category: form.querySelector('[name="category"]').value,
       description: form.querySelector('[name="description"]').value.trim(),
       amount: form.querySelector('[name="amount"]').value.trim(),
       currency: form.querySelector('[name="currency"]').value.trim().toUpperCase(),
     };
-    const btn = scrim.querySelector('[data-save]');
+    /* A stale rate offer from an earlier attempt must not linger. */
+    dlg.querySelector('[data-rate-offer]')?.replaceChildren();
+    const btn = dlg.querySelector('[data-save]');
     btn.disabled = true;
     try {
       await api.post(`/trips/${trip.id}/budget`, payload);
@@ -2314,8 +2832,46 @@ function openBudgetLineDrawer(trip, onSaved) {
       close();
       onSaved();
     } catch (err) {
-      if (err.fields) showFieldErrors(form, err.fields);
-      else toast(err.message, true);
+      if (err.fields) {
+        showFieldErrors(form, err.fields);
+      } else if (/no exchange rate is set for/i.test(err.message)) {
+        /* The company usually already remembers a rate for that currency.
+         * Offer it instead of sending the traveller to build a currency plan
+         * first — they accept it explicitly, so the trip's rate stays theirs. */
+        try {
+          const { rateToBase } = await api.get(`/exchange-rates/${encodeURIComponent(payload.currency)}`);
+          const host = dlg.querySelector('[data-rate-offer]');
+          if (!rateToBase || !host) {
+            toast(err.message, true);
+          } else {
+            host.replaceChildren(el(`
+              <div class="form-note m-0 mt-carbon-03">
+                No rate set for ${esc(payload.currency)} on this trip. The company's remembered rate is
+                <strong class="tabular">${esc(rateToBase)}</strong>.
+                <button class="btn quiet sm" data-accept-rate>Add ${esc(payload.currency)} at ${esc(rateToBase)} and save the line</button>
+              </div>`));
+            host.querySelector('[data-accept-rate]')?.addEventListener('click', async (ev) => {
+              ev.currentTarget.disabled = true;
+              try {
+                await api.put(`/trips/${trip.id}/forex`, {
+                  currency: payload.currency, rateToBase,
+                  cashAmount: '0.00', cardAmount: '0.00',
+                  gstAmount: '0.00', topupFee: '0.00', serviceFee: '0.00',
+                });
+                await api.post(`/trips/${trip.id}/budget`, payload);
+                toast(`Budget line added (${payload.currency} at ${rateToBase})`);
+                close();
+                onSaved();
+              } catch (e2) {
+                toast(e2.message, true);
+                ev.currentTarget.disabled = false;
+              }
+            });
+          }
+        } catch { toast(err.message, true); }
+      } else {
+        toast(err.message, true);
+      }
       btn.disabled = false;
     }
   });
@@ -2327,70 +2883,66 @@ async function openFxPlanDrawer(trip, onSaved) {
   await loadCurrencies();
   const base = trip.base_currency || currencyRegistry.baseCurrency;
 
-  const scrim = el(`
-    <div class="drawer-scrim z-55">
-      <div class="drawer" role="dialog" aria-modal="true">
-        <div class="drawer-head">
-          <h2>Currency &amp; forex plan</h2>
-          <p>Cash to carry, forex card to load, the rate to base, and the charges that come with it.</p>
-        </div>
-        <form class="drawer-body" novalidate>
-          <div class="field" data-f="currency">
-            <label>Currency <span class="req">*</span></label>
-            <select name="currency">${currencyOptions('')}</select>
-            <span class="hint" data-rate-note>Pick a currency — Trek looks up the rate it remembers.</span>
-          </div>
-          <div class="field" data-f="rateToBase">
-            <div class="row-between v-middle mb-carbon-01">
-              <label class="m-0">Exchange rate to ${esc(base)} <span class="req">*</span></label>
-              <a href="#" target="_blank" rel="noopener" class="type-caption-01 text-secondary" data-fx-live-link>Live market rate ↗</a>
-            </div>
-            <input type="text" name="rateToBase" placeholder="83.25000000" required>
-            <span class="hint">How many ${esc(base)} one unit of this currency buys</span>
-          </div>
-          <div class="grid-2">
-            <div class="field" data-f="cashAmount">
-              <label>Cash to carry</label>
-              <input type="text" name="cashAmount" placeholder="0.00">
-            </div>
-            <div class="field" data-f="cardAmount">
-              <label>Forex card to load</label>
-              <input type="text" name="cardAmount" placeholder="0.00">
-            </div>
-          </div>
-          <div class="grid-2">
-            <div class="field" data-f="gstAmount">
-              <label>GST</label>
-              <input type="text" name="gstAmount" placeholder="0.00">
-            </div>
-            <div class="field" data-f="topupFee">
-              <label>Forex top-up charge</label>
-              <input type="text" name="topupFee" placeholder="0.00">
-            </div>
-          </div>
-          <div class="field" data-f="serviceFee">
-            <label>Other service fees</label>
-            <input type="text" name="serviceFee" placeholder="0.00">
-          </div>
-          <div class="field" data-f="note">
-            <label>Note</label>
-            <input name="note" placeholder="e.g. Issued by Emirates Finance">
-          </div>
-        </form>
-        <div class="drawer-foot">
-          <button class="btn ghost sm" data-cancel>Cancel</button>
-          <button class="btn sm" data-save>Save currency</button>
-        </div>
+  const dlg = el(`
+    <dialog class="drawer drawer-dialog" aria-labelledby="fx-drawer-title">
+      <div class="drawer-head">
+        <h2 id="fx-drawer-title">Currency &amp; forex plan</h2>
+        <p>Cash to carry, forex card to load, the rate to base, and the charges that come with it.</p>
       </div>
-    </div>`);
+      <form class="drawer-body" novalidate>
+        <div class="field" data-f="currency">
+          <label>Currency <span class="req">*</span></label>
+          <select name="currency" autofocus>${currencyOptions('')}</select>
+          <span class="hint" data-rate-note>Pick a currency — Trek looks up the rate it remembers.</span>
+        </div>
+        <div class="field" data-f="rateToBase">
+          <div class="row-between v-middle mb-carbon-01">
+            <label class="m-0">Exchange rate to ${esc(base)} <span class="req">*</span></label>
+            <a href="#" target="_blank" rel="noopener" class="type-caption-01 text-secondary" data-fx-live-link>Live market rate ↗</a>
+          </div>
+          <input type="text" name="rateToBase" placeholder="83.25000000" required>
+          <span class="hint">How many ${esc(base)} one unit of this currency buys</span>
+        </div>
+        <div class="grid-2">
+          <div class="field" data-f="cashAmount">
+            <label>Cash to carry</label>
+            <input type="text" name="cashAmount" placeholder="0.00">
+          </div>
+          <div class="field" data-f="cardAmount">
+            <label>Forex card to load</label>
+            <input type="text" name="cardAmount" placeholder="0.00">
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field" data-f="gstAmount">
+            <label>GST</label>
+            <input type="text" name="gstAmount" placeholder="0.00">
+          </div>
+          <div class="field" data-f="topupFee">
+            <label>Forex top-up charge</label>
+            <input type="text" name="topupFee" placeholder="0.00">
+          </div>
+        </div>
+        <div class="field" data-f="serviceFee">
+          <label>Other service fees</label>
+          <input type="text" name="serviceFee" placeholder="0.00">
+        </div>
+        <div class="field" data-f="note">
+          <label>Note</label>
+          <input name="note" placeholder="e.g. Issued by Emirates Finance">
+        </div>
+      </form>
+      <div class="drawer-foot">
+        <button class="btn ghost sm" data-cancel>Cancel</button>
+        <button class="btn sm" data-save>Save currency</button>
+      </div>
+    </dialog>`);
 
-  document.body.appendChild(scrim);
-  const releaseFocus = trapFocus(scrim.querySelector('[role="dialog"]'));
-  const close = () => { releaseFocus(); scrim.remove(); };
-  scrim.querySelector('[data-cancel]').addEventListener('click', close);
-  scrim.addEventListener('click', (e) => { if (e.target === scrim) close(); });
+  mountDialog(dlg, { lightDismiss: false });
+  const close = () => dlg.close();
+  dlg.querySelector('[data-cancel]').addEventListener('click', close);
 
-  const form = scrim.querySelector('form');
+  const form = dlg.querySelector('form');
 
   /* The rate Trek remembers, offered as the default.
    *
@@ -2440,7 +2992,7 @@ async function openFxPlanDrawer(trip, onSaved) {
 
   currencyInput.addEventListener('change', offerRememberedRate);
 
-  scrim.querySelector('[data-save]').addEventListener('click', async () => {
+  dlg.querySelector('[data-save]').addEventListener('click', async () => {
     const payload = {
       currency: form.querySelector('[name="currency"]').value.trim().toUpperCase(),
       rateToBase: form.querySelector('[name="rateToBase"]').value.trim(),
@@ -2451,7 +3003,7 @@ async function openFxPlanDrawer(trip, onSaved) {
       serviceFee: form.querySelector('[name="serviceFee"]').value.trim() || '0',
       note: form.querySelector('[name="note"]').value.trim() || undefined,
     };
-    const btn = scrim.querySelector('[data-save]');
+    const btn = dlg.querySelector('[data-save]');
     btn.disabled = true;
     try {
       await api.put(`/trips/${trip.id}/forex`, payload);
@@ -2472,66 +3024,62 @@ function openFundDrawer(trip, onSaved) {
   const t = trip.totals || {};
   const amountToIssue = Number(t.fundsRemainingBase ?? 0) > 0 ? t.fundsRemainingBase : '';
 
-  const scrim = el(`
-    <div class="drawer-scrim z-55">
-      <div class="drawer" role="dialog" aria-modal="true">
-        <div class="drawer-head">
-          <h2>Issue funds</h2>
-          <p>Cash, a forex card, or an additional tranche issued mid-trip.</p>
-        </div>
-        <form class="drawer-body" novalidate>
-          <div class="field" data-f="kind">
-            <label>Type <span class="req">*</span></label>
-            <select name="kind">
-              <option value="cash">Cash</option>
-              <option value="forex_card">Forex card</option>
-              <option value="additional">Additional funds</option>
-            </select>
-          </div>
-          <div class="grid-2">
-            <div class="field" data-f="amount">
-              <label>Amount <span class="req">*</span></label>
-              <input type="text" name="amount" placeholder="0.00" required>
-              <span class="hint">Requested from company: ${MONEY(t.requestedBase, trip.base_currency)} · Still to issue: ${MONEY(t.fundsRemainingBase, trip.base_currency)}</span>
-            </div>
-            <div class="field" data-f="currency">
-              <label>Currency <span class="req">*</span></label>
-              <select name="currency">${currencyOptions(trip.currency || 'INR')}</select>
-            </div>
-          </div>
-          <div class="field" data-f="note">
-            <label>Note</label>
-            <input name="note" placeholder="e.g. Second tranche, overage on hotel">
-          </div>
-        </form>
-        <div class="drawer-foot">
-          <button class="btn ghost sm" data-cancel>Cancel</button>
-          <button class="btn sm" data-save>Issue funds</button>
-        </div>
+  const dlg = el(`
+    <dialog class="drawer drawer-dialog" aria-labelledby="fund-drawer-title">
+      <div class="drawer-head">
+        <h2 id="fund-drawer-title">Issue funds</h2>
+        <p>Cash, a forex card, or an additional tranche issued mid-trip.</p>
       </div>
-    </div>`);
+      <form class="drawer-body" novalidate>
+        <div class="field" data-f="kind">
+          <label>Type <span class="req">*</span></label>
+          <select name="kind" autofocus>
+            <option value="cash">Cash</option>
+            <option value="forex_card">Forex card</option>
+            <option value="additional">Additional funds</option>
+          </select>
+        </div>
+        <div class="grid-2">
+          <div class="field" data-f="amount">
+            <label>Amount <span class="req">*</span></label>
+            <input type="text" name="amount" placeholder="0.00" required>
+            <span class="hint">Requested from company: ${MONEY(t.requestedBase, trip.base_currency)} · Still to issue: ${MONEY(t.fundsRemainingBase, trip.base_currency)}</span>
+          </div>
+          <div class="field" data-f="currency">
+            <label>Currency <span class="req">*</span></label>
+            <select name="currency">${currencyOptions(trip.currency || 'INR')}</select>
+          </div>
+        </div>
+        <div class="field" data-f="note">
+          <label>Note</label>
+          <input name="note" placeholder="e.g. Second tranche, overage on hotel">
+        </div>
+      </form>
+      <div class="drawer-foot">
+        <button class="btn ghost sm" data-cancel>Cancel</button>
+        <button class="btn sm" data-save>Issue funds</button>
+      </div>
+    </dialog>`);
 
-  document.body.appendChild(scrim);
-  const releaseFocus = trapFocus(scrim.querySelector('[role="dialog"]'));
-  const close = () => { releaseFocus(); scrim.remove(); };
-  scrim.querySelector('[data-cancel]').addEventListener('click', close);
-  scrim.addEventListener('click', (e) => { if (e.target === scrim) close(); });
+  mountDialog(dlg, { lightDismiss: false });
+  const close = () => dlg.close();
+  dlg.querySelector('[data-cancel]').addEventListener('click', close);
 
-  const form = scrim.querySelector('form');
+  const form = dlg.querySelector('form');
   const amountInput = form.querySelector('[name="amount"]');
   if (amountToIssue && !amountInput.value) {
     amountInput.value = String(amountToIssue);
     /* Remaining is in the base currency, so the prefilled amount is too. */
     if (trip.base_currency) form.querySelector('[name="currency"]').value = trip.base_currency;
   }
-  scrim.querySelector('[data-save]').addEventListener('click', async () => {
+  dlg.querySelector('[data-save]').addEventListener('click', async () => {
     const payload = {
       kind: form.querySelector('[name="kind"]').value,
       amount: form.querySelector('[name="amount"]').value.trim(),
       currency: form.querySelector('[name="currency"]').value.trim().toUpperCase(),
       note: form.querySelector('[name="note"]').value.trim() || undefined,
     };
-    const btn = scrim.querySelector('[data-save]');
+    const btn = dlg.querySelector('[data-save]');
     btn.disabled = true;
     try {
       await api.post(`/trips/${trip.id}/funds`, payload);
@@ -2553,69 +3101,65 @@ async function openExchangeRatesDrawer(onSaved) {
   const base = currencyRegistry.baseCurrency || 'INR';
   const otherCurrencies = currencyRegistry.currencies.filter((c) => c.code !== base);
 
-  const scrim = el(`
-    <div class="drawer-scrim z-55">
-      <div class="drawer" role="dialog" aria-modal="true">
-        <div class="drawer-head">
-          <h2>Exchange rates</h2>
-          <p>Company rates remembered for travel budgets and dashboard reporting.</p>
-        </div>
-        <div class="drawer-body">
-          <div class="card p-carbon-04 mb-carbon-05 border-subtle bg-layer rounded">
-            <div class="row-between v-middle">
-              <div>
-                <div class="type-body-01 strong">European Central Bank (ECB) Live Sync</div>
-                <div class="type-caption-01 text-secondary">Fetch official market rates for 30+ currencies directly from the European Central Bank.</div>
-              </div>
-              <button class="btn sm" type="button" data-sync-rates>🔄 Sync live rates</button>
+  const dlg = el(`
+    <dialog class="drawer drawer-dialog" aria-labelledby="rates-drawer-title">
+      <div class="drawer-head">
+        <h2 id="rates-drawer-title">Exchange rates</h2>
+        <p>Company rates remembered for travel budgets and dashboard reporting.</p>
+      </div>
+      <div class="drawer-body">
+        <div class="card p-carbon-04 mb-carbon-05 border-subtle bg-layer rounded">
+          <div class="row-between v-middle">
+            <div>
+              <div class="type-body-01 strong">European Central Bank (ECB) Live Sync</div>
+              <div class="type-caption-01 text-secondary">Fetch official market rates for 30+ currencies directly from the European Central Bank.</div>
             </div>
-          </div>
-
-          <form class="card p-carbon-04 mb-carbon-06 border-subtle" data-rate-form novalidate>
-            <div class="type-label-01 strong caps text-placeholder mb-carbon-03">Record a new rate</div>
-            <div class="field" data-f="fromCode">
-              <label>Currency <span class="req">*</span></label>
-              <select name="fromCode">
-                ${otherCurrencies.map((c) => `<option value="${esc(c.code)}">${esc(c.code)} — ${esc(c.name)}</option>`).join('')}
-              </select>
-            </div>
-            <div class="field" data-f="rate">
-              <label>Rate to ${esc(base)} <span class="req">*</span></label>
-              <input type="text" name="rate" placeholder="e.g. 22.50000000" required>
-              <span class="hint">How many ${esc(base)} one unit of this currency buys</span>
-            </div>
-            <div class="field" data-f="effectiveOn">
-              <label>Effective date</label>
-              <input type="date" name="effectiveOn" value="${new Date().toISOString().slice(0, 10)}">
-            </div>
-            <div class="field" data-f="note">
-              <label>Note</label>
-              <input type="text" name="note" placeholder="e.g. Corporate travel baseline">
-            </div>
-            <button class="btn sm mt-carbon-03" type="submit" data-save-rate>Save rate</button>
-          </form>
-
-          <div>
-            <div class="type-label-01 strong caps text-placeholder mb-carbon-03">Remembered rates</div>
-            <div data-rates-list>
-              <div class="p-carbon-04 text-tertiary">Loading rates...</div>
-            </div>
+            <button class="btn sm" type="button" data-sync-rates>🔄 Sync live rates</button>
           </div>
         </div>
-        <div class="drawer-foot">
-          <button class="btn ghost sm" data-cancel>Close</button>
+
+        <form class="card p-carbon-04 mb-carbon-06 border-subtle" data-rate-form novalidate>
+          <div class="type-label-01 strong caps text-placeholder mb-carbon-03">Record a new rate</div>
+          <div class="field" data-f="fromCode">
+            <label>Currency <span class="req">*</span></label>
+            <select name="fromCode" autofocus>
+              ${otherCurrencies.map((c) => `<option value="${esc(c.code)}">${esc(c.code)} — ${esc(c.name)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field" data-f="rate">
+            <label>Rate to ${esc(base)} <span class="req">*</span></label>
+            <input type="text" name="rate" placeholder="e.g. 22.50000000" required>
+            <span class="hint">How many ${esc(base)} one unit of this currency buys</span>
+          </div>
+          <div class="field" data-f="effectiveOn">
+            <label>Effective date</label>
+            <input type="date" name="effectiveOn" value="${new Date().toISOString().slice(0, 10)}">
+          </div>
+          <div class="field" data-f="note">
+            <label>Note</label>
+            <input type="text" name="note" placeholder="e.g. Corporate travel baseline">
+          </div>
+          <button class="btn sm mt-carbon-03" type="submit" data-save-rate>Save rate</button>
+        </form>
+
+        <div>
+          <div class="type-label-01 strong caps text-placeholder mb-carbon-03">Remembered rates</div>
+          <div data-rates-list>
+            <div class="p-carbon-04 text-tertiary">Loading rates...</div>
+          </div>
         </div>
       </div>
-    </div>`);
+      <div class="drawer-foot">
+        <button class="btn ghost sm" data-cancel>Close</button>
+      </div>
+    </dialog>`);
 
-  document.body.appendChild(scrim);
-  const releaseFocus = trapFocus(scrim.querySelector('[role="dialog"]'));
-  const close = () => { releaseFocus(); scrim.remove(); };
-  scrim.querySelector('[data-cancel]').addEventListener('click', close);
-  scrim.addEventListener('click', (e) => { if (e.target === scrim) close(); });
+  mountDialog(dlg, { lightDismiss: false });
+  const close = () => dlg.close();
+  dlg.querySelector('[data-cancel]').addEventListener('click', close);
 
-  const listHost = scrim.querySelector('[data-rates-list]');
-  const form = scrim.querySelector('[data-rate-form]');
+  const listHost = dlg.querySelector('[data-rates-list]');
+  const form = dlg.querySelector('[data-rate-form]');
 
   async function loadRates() {
     try {
@@ -2657,7 +3201,7 @@ async function openExchangeRatesDrawer(onSaved) {
 
   loadRates();
 
-  const syncBtn = scrim.querySelector('[data-sync-rates]');
+  const syncBtn = dlg.querySelector('[data-sync-rates]');
   syncBtn?.addEventListener('click', async () => {
     syncBtn.disabled = true;
     syncBtn.textContent = 'Syncing...';
@@ -2928,87 +3472,79 @@ async function openCameraScannerModal(onCaptured) {
 }
 
 function openReceiptViewerModal({ url, filename, isPdf }) {
-  const scrim = el(`
-    <div class="modal-scrim z-70" role="dialog" aria-modal="true">
-      <div class="modal-card receipt-preview-modal">
-        <div class="row-between p-carbon-04 border-subtle-bottom">
-          <div class="truncate mr-carbon-03">
-            <h2 class="type-heading-compact-01 m-0 truncate">${esc(filename)}</h2>
-          </div>
-          <div class="row gap-carbon-02 nowrap">
-            <a class="btn quiet sm" href="${url}" target="_blank" rel="noopener" download="${esc(filename)}">Download</a>
-            <button class="btn quiet sm" data-close aria-label="Close preview">✕</button>
-          </div>
+  const dlg = el(`
+    <dialog class="modal-card receipt-preview-modal" closedby="any" aria-labelledby="receipt-viewer-title">
+      <div class="row-between p-carbon-04 border-subtle-bottom">
+        <div class="truncate mr-carbon-03">
+          <h2 class="type-heading-compact-01 m-0 truncate" id="receipt-viewer-title">${esc(filename)}</h2>
         </div>
-        <div class="receipt-preview-body">
-          ${isPdf ? `
-            <iframe src="${url}" class="receipt-preview-frame" title="${esc(filename)}"></iframe>
-          ` : `
-            <img src="${url}" class="receipt-preview-img" alt="${esc(filename)}">
-          `}
+        <div class="row gap-carbon-02 nowrap">
+          <a class="btn quiet sm" href="${url}" target="_blank" rel="noopener" download="${esc(filename)}">Download</a>
+          <button class="btn quiet sm" data-close aria-label="Close preview">✕</button>
         </div>
       </div>
-    </div>`);
+      <div class="receipt-preview-body">
+        ${isPdf ? `
+          <iframe src="${url}" class="receipt-preview-frame" title="${esc(filename)}"></iframe>
+        ` : `
+          <img src="${url}" class="receipt-preview-img" alt="${esc(filename)}">
+        `}
+      </div>
+    </dialog>`);
 
-  document.body.appendChild(scrim);
-  const release = trapFocus(scrim.querySelector('[role="dialog"]'));
-  const close = () => { release(); scrim.remove(); };
-  scrim.querySelector('[data-close]').addEventListener('click', close);
-  scrim.addEventListener('click', (e) => { if (e.target === scrim) close(); });
+  mountDialog(dlg, { lightDismiss: true });
+  const close = () => dlg.close();
+  dlg.querySelector('[data-close]').addEventListener('click', close);
 }
 
 async function openBillsDrawer(expense, onSaved = null, trip = null) {
   const isOwner = expense.employee_id === principal.employeeId;
   const canUpload = isOwner;
 
-  const scrim = el(`
-    <div class="drawer-scrim z-55">
-      <div class="drawer" role="dialog" aria-modal="true">
-        <div class="drawer-head">
-          <div class="row-between">
-            <h2>Receipts</h2>
-            <button class="btn quiet sm" data-cancel aria-label="Close">✕</button>
-          </div>
-          <p>${esc(expense.description)} — ${MONEY(expense.amount, expense.currency)}</p>
+  const dlg = el(`
+    <dialog class="drawer drawer-dialog" closedby="any" aria-labelledby="bills-drawer-title">
+      <div class="drawer-head">
+        <div class="row-between">
+          <h2 id="bills-drawer-title">Receipts</h2>
+          <button class="btn quiet sm" data-cancel aria-label="Close">✕</button>
         </div>
-        <div class="drawer-body">
-          <div data-optimistic-slot></div>
-          <div data-bills></div>
-          ${canUpload ? `
-            <div class="receipt-upload-box mt-carbon-06">
-              <div class="row-between mb-carbon-03">
-                <span class="type-body-01 medium">Add receipt</span>
-                <span class="type-caption-01 text-secondary">Drag &amp; drop or choose</span>
-              </div>
-              <div class="row gap-carbon-03">
-                <button type="button" class="btn sm" data-btn-scan>
-                  <span class="mr-carbon-02">📷</span> Scan receipt
-                </button>
-                <button type="button" class="btn ghost sm" data-btn-file>
-                  Choose file / PDF
-                </button>
-              </div>
-              <input type="file" accept="image/*" capture="environment" data-cam-input class="screen-reader-only">
-              <input type="file" accept="image/*,application/pdf" data-file-input class="screen-reader-only">
-              <div class="type-caption-01 text-secondary mt-carbon-03">
-                Fast auto-compression · Photos or PDF up to 5 MB
-              </div>
-            </div>
-          ` : ''}
-        </div>
-        <div class="drawer-foot">
-          <button class="btn ghost sm" data-cancel>Close</button>
-        </div>
+        <p>${esc(expense.description)} — ${MONEY(expense.amount, expense.currency)}</p>
       </div>
-    </div>`);
+      <div class="drawer-body">
+        <div data-optimistic-slot></div>
+        <div data-bills></div>
+        ${canUpload ? `
+          <div class="receipt-upload-box mt-carbon-06">
+            <div class="row-between mb-carbon-03">
+              <span class="type-body-01 medium">Add receipt</span>
+              <span class="type-caption-01 text-secondary">Drag &amp; drop or choose</span>
+            </div>
+            <div class="row gap-carbon-03">
+              <button type="button" class="btn sm" data-btn-scan>
+                <span class="mr-carbon-02">📷</span> Scan receipt
+              </button>
+              <button type="button" class="btn ghost sm" data-btn-file>
+                Choose file / PDF
+              </button>
+            </div>
+            <input type="file" accept="image/*" capture="environment" data-cam-input class="screen-reader-only">
+            <input type="file" accept="image/*,application/pdf" data-file-input class="screen-reader-only">
+            <div class="type-caption-01 text-secondary mt-carbon-03">
+              Fast auto-compression · Photos or PDF up to 5 MB
+            </div>
+          </div>
+        ` : ''}
+      </div>
+      <div class="drawer-foot">
+        <button class="btn ghost sm" data-cancel>Close</button>
+      </div>
+    </dialog>`);
 
-  document.body.appendChild(scrim);
-  const releaseFocus = trapFocus(scrim.querySelector('[role="dialog"]'));
-  const close = () => { releaseFocus(); scrim.remove(); };
-  scrim.querySelector('[data-cancel]').addEventListener('click', close);
-  scrim.addEventListener('click', (e) => { if (e.target === scrim) close(); });
+  mountDialog(dlg, { lightDismiss: true });
+  const close = () => dlg.close();
+  dlg.querySelector('[data-cancel]').addEventListener('click', close);
 
-  const host = scrim.querySelector('[data-bills]');
+  const host = dlg.querySelector('[data-bills]');
 
   async function loadBills() {
     try {
@@ -3070,7 +3606,7 @@ async function openBillsDrawer(expense, onSaved = null, trip = null) {
   }
 
   async function handleUpload(payload) {
-    const optSlot = scrim.querySelector('[data-optimistic-slot]');
+    const optSlot = dlg.querySelector('[data-optimistic-slot]');
     const optCard = el(`
       <div class="receipt-optimistic-card">
         <div class="row-between">
@@ -3115,10 +3651,10 @@ async function openBillsDrawer(expense, onSaved = null, trip = null) {
     }
   }
 
-  const scanBtn = scrim.querySelector('[data-btn-scan]');
-  const fileBtn = scrim.querySelector('[data-btn-file]');
-  const camInput = scrim.querySelector('[data-cam-input]');
-  const fileInput = scrim.querySelector('[data-file-input]');
+  const scanBtn = dlg.querySelector('[data-btn-scan]');
+  const fileBtn = dlg.querySelector('[data-btn-file]');
+  const camInput = dlg.querySelector('[data-cam-input]');
+  const fileInput = dlg.querySelector('[data-file-input]');
 
   if (scanBtn) {
     scanBtn.addEventListener('click', async () => {
@@ -3151,7 +3687,7 @@ async function openBillsDrawer(expense, onSaved = null, trip = null) {
     camInput.addEventListener('change', onFileSelected);
     fileInput.addEventListener('change', onFileSelected);
 
-    const uploadBox = scrim.querySelector('.receipt-upload-box');
+    const uploadBox = dlg.querySelector('.receipt-upload-box');
     if (uploadBox) {
       uploadBox.addEventListener('dragover', (e) => {
         e.preventDefault();
@@ -3179,101 +3715,97 @@ async function openBillsDrawer(expense, onSaved = null, trip = null) {
   loadBills();
 }
 async function renderExpenseFormDrawer(tripId, expense, onSaved, defaultCurrency = 'INR') {
-  const isNew = !expense;
+  const isNew = !expense?.id;
   await loadCurrencies();
   const initialCurrency = expense?.currency ?? defaultCurrency ?? currencyRegistry.baseCurrency;
-  const scrim = el(`
-    <div class="drawer-scrim z-55">
-      <div class="drawer" role="dialog" aria-modal="true">
-        <div class="drawer-head">
-          <h2>${isNew ? 'Add expense' : 'Edit expense'}</h2>
-          <p>Record expense entry. Exact original currency and decimal amounts are stored.</p>
-        </div>
-        <form class="drawer-body" novalidate>
-          <div class="field" data-f="date">
-            <label>Date of expense <span class="req">*</span></label>
-            <input type="date" name="date" value="${expense?.expense_date ? String(expense.expense_date).slice(0, 10) : new Date().toISOString().slice(0, 10)}" required>
-          </div>
-          <div class="field" data-f="description">
-            <label>Description <span class="req">*</span></label>
-            <input name="description" value="${esc(expense?.description ?? '')}" placeholder="e.g. Client lunch at Al Fanar" required>
-          </div>
-          <div class="field" data-f="category">
-            <label>Category <span class="req">*</span></label>
-            <select name="category">
-              <option value="travel"${expense?.category === 'travel' ? ' selected' : ''}>Travel</option>
-              <option value="accommodation"${expense?.category === 'accommodation' ? ' selected' : ''}>Accommodation</option>
-              <option value="food"${expense?.category === 'food' ? ' selected' : ''}>Food</option>
-              <option value="visa"${expense?.category === 'visa' ? ' selected' : ''}>Visa</option>
-              <option value="sim_card"${expense?.category === 'sim_card' ? ' selected' : ''}>SIM card</option>
-              <option value="other"${expense?.category === 'other' ? ' selected' : ''}>Other</option>
-            </select>
-          </div>
-          <div class="grid-2">
-            <div class="field" data-f="amount">
-              <label>Amount <span class="req">*</span></label>
-              <input type="text" name="amount" value="${esc(expense?.amount ?? '')}" placeholder="0.00" required>
-              <span class="hint">Exact decimal amount (e.g. 125.50)</span>
-            </div>
-            <div class="field" data-f="currency">
-              <label>Currency <span class="req">*</span></label>
-              <select name="currency">
-                ${currencyOptions(initialCurrency)}
-              </select>
-              <span class="hint">Select from 50+ global currencies</span>
-            </div>
-          </div>
-          <div class="field" data-f="paymentMethod">
-            <label>Payment method <span class="req">*</span></label>
-            <select name="paymentMethod">
-              <option value="cash"${(expense?.payment_method ?? 'cash') === 'cash' ? ' selected' : ''}>Cash</option>
-              <option value="forex_card"${expense?.payment_method === 'forex_card' ? ' selected' : ''}>Forex card</option>
-              <option value="card"${expense?.payment_method === 'card' ? ' selected' : ''}>Card</option>
-              <option value="bank_transfer"${expense?.payment_method === 'bank_transfer' ? ' selected' : ''}>Bank transfer</option>
-            </select>
-            <span class="hint">How the money was paid</span>
-          </div>
-          <div class="field" data-f="receipt">
-            <label>Attach receipt <span class="type-caption-01 text-secondary">(optional)</span></label>
-            <div data-receipt-box class="receipt-upload-box">
-              <div class="row gap-carbon-03" data-receipt-idle>
-                <button type="button" class="btn sm" data-exp-scan>
-                  <span class="mr-carbon-02">📷</span> Scan receipt
-                </button>
-                <button type="button" class="btn ghost sm" data-exp-file>
-                  Choose file
-                </button>
-                <input type="file" accept="image/*" capture="environment" data-exp-cam-input class="screen-reader-only">
-                <input type="file" accept="image/*,application/pdf" data-exp-file-input class="screen-reader-only">
-              </div>
-              <div class="row-between p-carbon-03 border-subtle hidden" data-receipt-attached>
-                <div class="row gap-carbon-03">
-                  <img data-receipt-thumb class="receipt-thumb" alt="Preview">
-                  <div>
-                    <div class="type-body-01 medium" data-receipt-name></div>
-                    <div class="cell-sub" data-receipt-size></div>
-                  </div>
-                </div>
-                <button type="button" class="btn quiet sm danger" data-receipt-remove>Remove</button>
-              </div>
-            </div>
-            <span class="hint">Instant photo scan, file attachment or drag &amp; drop</span>
-          </div>
-        </form>
-        <div class="drawer-foot">
-          <button class="btn ghost sm" data-cancel>Cancel</button>
-          <button class="btn sm" data-save>Save expense</button>
-        </div>
+  const dlg = el(`
+    <dialog class="drawer drawer-dialog" aria-labelledby="expense-drawer-title">
+      <div class="drawer-head">
+        <h2 id="expense-drawer-title">${isNew ? 'Add expense' : 'Edit expense'}</h2>
+        <p>Record expense entry. Exact original currency and decimal amounts are stored.</p>
       </div>
-    </div>`);
+      <form class="drawer-body" novalidate>
+        <div class="field" data-f="date">
+          <label>Date of expense <span class="req">*</span></label>
+          <input type="date" name="date" value="${expense?.expense_date ? String(expense.expense_date).slice(0, 10) : new Date().toISOString().slice(0, 10)}" required autofocus>
+        </div>
+        <div class="field" data-f="description">
+          <label>Description <span class="req">*</span></label>
+          <input name="description" value="${esc(expense?.description ?? '')}" placeholder="e.g. Client lunch at Al Fanar" required>
+        </div>
+        <div class="field" data-f="category">
+          <label>Category <span class="req">*</span></label>
+          <select name="category">
+            <option value="travel"${expense?.category === 'travel' ? ' selected' : ''}>Travel</option>
+            <option value="accommodation"${expense?.category === 'accommodation' ? ' selected' : ''}>Accommodation</option>
+            <option value="food"${expense?.category === 'food' ? ' selected' : ''}>Food</option>
+            <option value="visa"${expense?.category === 'visa' ? ' selected' : ''}>Visa</option>
+            <option value="sim_card"${expense?.category === 'sim_card' ? ' selected' : ''}>SIM card</option>
+            <option value="other"${expense?.category === 'other' ? ' selected' : ''}>Other</option>
+          </select>
+        </div>
+        <div class="grid-2">
+          <div class="field" data-f="amount">
+            <label>Amount <span class="req">*</span></label>
+            <input type="text" name="amount" value="${esc(expense?.amount ?? '')}" placeholder="0.00" required>
+            <span class="hint">Exact decimal amount (e.g. 125.50)</span>
+          </div>
+          <div class="field" data-f="currency">
+            <label>Currency <span class="req">*</span></label>
+            <select name="currency">
+              ${currencyOptions(initialCurrency)}
+            </select>
+            <span class="hint">Select from 50+ global currencies</span>
+          </div>
+        </div>
+        <div class="field" data-f="paymentMethod">
+          <label>Payment method <span class="req">*</span></label>
+          <select name="paymentMethod">
+            <option value="cash"${(expense?.payment_method ?? 'cash') === 'cash' ? ' selected' : ''}>Cash</option>
+            <option value="forex_card"${expense?.payment_method === 'forex_card' ? ' selected' : ''}>Forex card</option>
+            <option value="card"${expense?.payment_method === 'card' ? ' selected' : ''}>Card</option>
+            <option value="bank_transfer"${expense?.payment_method === 'bank_transfer' ? ' selected' : ''}>Bank transfer</option>
+          </select>
+          <span class="hint">How the money was paid</span>
+        </div>
+        <div class="field" data-f="receipt">
+          <label>Attach receipt <span class="type-caption-01 text-secondary">(optional)</span></label>
+          <div data-receipt-box class="receipt-upload-box">
+            <div class="row gap-carbon-03" data-receipt-idle>
+              <button type="button" class="btn sm" data-exp-scan>
+                <span class="mr-carbon-02">📷</span> Scan receipt
+              </button>
+              <button type="button" class="btn ghost sm" data-exp-file>
+                Choose file
+              </button>
+              <input type="file" accept="image/*" capture="environment" data-exp-cam-input class="screen-reader-only">
+              <input type="file" accept="image/*,application/pdf" data-exp-file-input class="screen-reader-only">
+            </div>
+            <div class="row-between p-carbon-03 border-subtle hidden" data-receipt-attached>
+              <div class="row gap-carbon-03">
+                <img data-receipt-thumb class="receipt-thumb" alt="Preview">
+                <div>
+                  <div class="type-body-01 medium" data-receipt-name></div>
+                  <div class="cell-sub" data-receipt-size></div>
+                </div>
+              </div>
+              <button type="button" class="btn quiet sm danger" data-receipt-remove>Remove</button>
+            </div>
+          </div>
+          <span class="hint">Instant photo scan, file attachment or drag &amp; drop</span>
+        </div>
+      </form>
+      <div class="drawer-foot">
+        <button class="btn ghost sm" data-cancel>Cancel</button>
+        <button class="btn sm" data-save>Save expense</button>
+      </div>
+    </dialog>`);
 
-  document.body.appendChild(scrim);
-  const releaseFocus = trapFocus(scrim.querySelector('[role="dialog"]'));
-  const close = () => { releaseFocus(); scrim.remove(); };
-  scrim.querySelector('[data-cancel]').addEventListener('click', close);
-  scrim.addEventListener('click', (e) => { if (e.target === scrim) close(); });
+  mountDialog(dlg, { lightDismiss: false });
+  const close = () => dlg.close();
+  dlg.querySelector('[data-cancel]').addEventListener('click', close);
 
-  const form = scrim.querySelector('form');
+  const form = dlg.querySelector('form');
 
   let pendingReceipt = null;
   const idleWrap = form.querySelector('[data-receipt-idle]');
@@ -3378,7 +3910,7 @@ async function renderExpenseFormDrawer(tripId, expense, onSaved, defaultCurrency
     });
   }
 
-  scrim.querySelector('[data-save]').addEventListener('click', async () => {
+  dlg.querySelector('[data-save]').addEventListener('click', async () => {
     const payload = {
       tripId,
       date: form.querySelector('[name="date"]').value,
@@ -3389,7 +3921,7 @@ async function renderExpenseFormDrawer(tripId, expense, onSaved, defaultCurrency
       paymentMethod: form.querySelector('[name="paymentMethod"]').value,
     };
 
-    const saveBtn = scrim.querySelector('[data-save]');
+    const saveBtn = dlg.querySelector('[data-save]');
     saveBtn.disabled = true;
 
     try {
@@ -3561,6 +4093,8 @@ async function renderExpenses(main) {
               <button class="btn quiet sm" data-sub>Submit</button>
               <button class="btn quiet sm" data-edit>Edit</button>
               <button class="btn quiet sm danger" data-del>Delete</button>
+            ` : x.status === 'rejected' ? `
+              <button class="btn quiet sm" data-dup title="Copy this expense into a new draft you can fix and resubmit">Duplicate to new draft</button>
             ` : `<span class="cell-sub type-caption-01">Locked</span>`}
           </td>
         </tr>`);
@@ -3577,6 +4111,11 @@ async function renderExpenses(main) {
 
       row.querySelector('[data-edit]')?.addEventListener('click', () => {
         renderExpenseFormDrawer(x.trip_id, x, load);
+      });
+
+      row.querySelector('[data-dup]')?.addEventListener('click', () => {
+        const { id, status, ...copy } = x;
+        renderExpenseFormDrawer(x.trip_id, { ...copy, id: undefined }, load, x.currency);
       });
 
       row.querySelector('[data-del]')?.addEventListener('click', async () => {
@@ -3643,6 +4182,7 @@ async function renderApprovals(main) {
       <div class="toolbar border-bottom pb-carbon-04 mb-carbon-06">
         <button class="chip" data-tab="trips" aria-pressed="true">Submitted Trips</button>
         <button class="chip" data-tab="expenses" aria-pressed="false">Submitted Expenses</button>
+        <input type="search" placeholder="Filter approvals..." class="toolbar-search" data-search aria-label="Filter approvals">
         <div class="grow"></div>
         <button class="btn sm ghost" data-refresh>Refresh</button>
       </div>
@@ -3655,6 +4195,12 @@ async function renderApprovals(main) {
   const contentEl = view.querySelector('[data-content]');
   const tripsTabBtn = view.querySelector('[data-tab="trips"]');
   const expTabBtn = view.querySelector('[data-tab="expenses"]');
+  const searchInput = view.querySelector('[data-search]');
+  let renderCurrent = null;
+
+  searchInput?.addEventListener('input', () => {
+    if (renderCurrent) renderCurrent();
+  });
 
   tripsTabBtn.addEventListener('click', () => {
     activeTab = 'trips';
@@ -3696,103 +4242,119 @@ async function renderApprovals(main) {
       const { data } = await api.get(`/trips?scope=${scope}&status=submitted`);
       if (token !== loadToken) return;
 
-      if (!data.length) {
-        contentEl.replaceChildren(el(`
-          <div class="empty">
-            <h3>No pending trip approvals</h3>
-            <p>All travel requests in your reporting tree have been reviewed.</p>
-          </div>`));
-        return;
-      }
+      renderCurrent = () => {
+        const q = searchInput?.value?.trim().toLowerCase() || '';
+        const items = q
+          ? data.filter((t) => (t.employee_name || '').toLowerCase().includes(q) || (t.employee_code || '').toLowerCase().includes(q) || (t.destination || '').toLowerCase().includes(q) || (t.purpose || '').toLowerCase().includes(q))
+          : data;
 
-      const table = el(`
-        <table>
-          <thead>
-            <tr>
-              <th>Employee</th>
-              <th>Destination</th>
-              <th>Dates</th>
-              <th>Purpose</th>
-              <th>Submitted</th>
-              <th class="num">Actions</th>
-            </tr>
-          </thead>
-          <tbody></tbody>
-        </table>`);
-
-      const tbody = table.querySelector('tbody');
-      for (const t of data) {
-        const row = el(`
-          <tr class="clickable">
-            <td>
-              <div class="cell-primary">${esc(t.employee_name)}</div>
-              <div class="cell-sub">${esc(t.employee_code)}</div>
-            </td>
-            <td><div class="medium">${esc(t.destination)}</div></td>
-            <td class="tabular">${fmtDate(t.start_date)} – ${fmtDate(t.end_date)}</td>
-            <td><div class="max-240 truncate">${esc(t.purpose)}</div></td>
-            <td class="tabular type-label-01">${fmtWhen(t.submitted_at)}</td>
-            <td class="num nowrap">
-              <button class="btn sm ghost" data-view title="View trip and budget details">View</button>
-              <button class="btn sm" data-approve>Approve</button>
-              <button class="btn sm ghost" data-request-changes>Request changes</button>
-              <button class="btn sm danger" data-reject>Reject</button>
-            </td>
-          </tr>`);
-
-        row.querySelector('[data-view]').addEventListener('click', () => {
-          renderTripDetailDrawer(t.id, load);
-        });
-        row.addEventListener('click', (e) => {
-          if (!e.target.closest('button')) renderTripDetailDrawer(t.id, load);
-        });
-
-        const approveBtn = row.querySelector('[data-approve]');
-        approveBtn.addEventListener('click', async () => {
-          if (!confirm(`Approve trip to ${t.destination} for ${t.employee_name}?`)) return;
-          approveBtn.disabled = true;
-          try {
-            await api.post(`/trips/${t.id}/decide`, { decision: 'approve' });
-            toast(`Trip for ${t.employee_name} approved`);
-            load();
-          } catch (err) {
-            toast(err.message, true);
-            approveBtn.disabled = false;
+        if (!items.length) {
+          if (q) {
+            contentEl.replaceChildren(el(`
+              <div class="empty">
+                <h3>No matching trip approvals</h3>
+                <p>No submitted trips match "${esc(q)}". Clear search to see all approvals.</p>
+              </div>`));
+          } else {
+            contentEl.replaceChildren(el(`
+              <div class="empty">
+                <h3>No pending trip approvals</h3>
+                <p>All travel requests in your reporting tree have been reviewed.</p>
+              </div>`));
           }
-        });
+          return;
+        }
 
-        row.querySelector('[data-request-changes]').addEventListener('click', () => {
-          renderRejectModal({
-            title: `Request changes on Trip to ${t.destination}`,
-            promptText: `What should ${t.employee_name} change before this is approved?`,
-            confirmLabel: 'Request changes',
-            reasonLabel: 'What needs to change',
-            placeholder: 'e.g. The hotel budget looks high — please re-check the nightly rate',
-            onConfirm: async (reason) => {
-              await api.post(`/trips/${t.id}/decide`, { decision: 'request_changes', reason });
-              toast(`Changes requested from ${t.employee_name}`);
-              load();
-            },
+        const table = el(`
+          <table>
+            <thead>
+              <tr>
+                <th>Employee</th>
+                <th>Destination</th>
+                <th>Dates</th>
+                <th>Purpose</th>
+                <th>Submitted</th>
+                <th class="num">Actions</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>`);
+
+        const tbody = table.querySelector('tbody');
+        for (const t of items) {
+          const row = el(`
+            <tr class="clickable">
+              <td>
+                <div class="cell-primary">${esc(t.employee_name)}</div>
+                <div class="cell-sub">${esc(t.employee_code)}</div>
+              </td>
+              <td><div class="medium">${esc(t.destination)}</div></td>
+              <td class="tabular">${fmtDate(t.start_date)} – ${fmtDate(t.end_date)}</td>
+              <td><div class="max-240 truncate">${esc(t.purpose)}</div></td>
+              <td class="tabular type-label-01">${fmtWhen(t.submitted_at)}</td>
+              <td class="num nowrap">
+                <button class="btn sm ghost" data-view title="View trip and budget details">View</button>
+                <button class="btn sm" data-approve>Approve</button>
+                <button class="btn sm ghost" data-request-changes>Request changes</button>
+                <button class="btn sm danger" data-reject>Reject</button>
+              </td>
+            </tr>`);
+
+          row.querySelector('[data-view]').addEventListener('click', () => {
+            renderTripDetailDrawer(t.id, load);
           });
-        });
-
-        row.querySelector('[data-reject]').addEventListener('click', () => {
-          renderRejectModal({
-            title: `Reject Trip to ${t.destination}`,
-            promptText: `Enter reason for rejecting ${t.employee_name}'s trip:`,
-            onConfirm: async (reason) => {
-              await api.post(`/trips/${t.id}/decide`, { decision: 'reject', reason });
-              toast(`Trip for ${t.employee_name} rejected`);
-              load();
-            },
+          row.addEventListener('click', (e) => {
+            if (!e.target.closest('button')) renderTripDetailDrawer(t.id, load);
           });
-        });
 
-        tbody.appendChild(row);
-      }
+          const approveBtn = row.querySelector('[data-approve]');
+          approveBtn.addEventListener('click', async () => {
+            if (!confirm(`Approve trip to ${t.destination} for ${t.employee_name}?`)) return;
+            approveBtn.disabled = true;
+            try {
+              await api.post(`/trips/${t.id}/decide`, { decision: 'approve' });
+              toast(`Trip for ${t.employee_name} approved`);
+              load();
+            } catch (err) {
+              toast(err.message, true);
+              approveBtn.disabled = false;
+            }
+          });
 
-      contentEl.replaceChildren(table);
-    } catch (err) {
+          row.querySelector('[data-request-changes]').addEventListener('click', () => {
+            renderReasonModal({
+              title: `Request changes on Trip to ${t.destination}`,
+              promptText: `What should ${t.employee_name} change before this is approved?`,
+              confirmLabel: 'Request changes',
+              reasonLabel: 'What needs to change',
+              placeholder: 'e.g. The hotel budget looks high — please re-check the nightly rate',
+              onConfirm: async (reason) => {
+                await api.post(`/trips/${t.id}/decide`, { decision: 'request_changes', reason });
+                toast(`Changes requested from ${t.employee_name}`);
+                load();
+              },
+            });
+          });
+
+          row.querySelector('[data-reject]').addEventListener('click', () => {
+            renderReasonModal({
+              title: `Reject Trip to ${t.destination}`,
+              promptText: `Enter reason for rejecting ${t.employee_name}'s trip:`,
+              onConfirm: async (reason) => {
+                await api.post(`/trips/${t.id}/decide`, { decision: 'reject', reason });
+                toast(`Trip for ${t.employee_name} rejected`);
+                load();
+              },
+            });
+          });
+
+          tbody.appendChild(row);
+        }
+        contentEl.replaceChildren(table);
+      };
+
+      renderCurrent();
+    } catch {
       if (token !== loadToken) return;
       contentEl.replaceChildren(el(`
         <div class="empty">
@@ -3810,94 +4372,111 @@ async function renderApprovals(main) {
       const { data } = await api.get(`/expenses?scope=${scope}&status=submitted`);
       if (token !== loadToken) return;
 
-      if (!data.length) {
-        contentEl.replaceChildren(el(`
-          <div class="empty">
-            <h3>No pending expense approvals</h3>
-            <p>All expense entries in your reporting tree have been reviewed.</p>
-          </div>`));
-        return;
-      }
+      renderCurrent = () => {
+        const q = searchInput?.value?.trim().toLowerCase() || '';
+        const items = q
+          ? data.filter((x) => (x.employee_name || '').toLowerCase().includes(q) || (x.employee_code || '').toLowerCase().includes(q) || (x.description || '').toLowerCase().includes(q) || (x.trip_destination || '').toLowerCase().includes(q))
+          : data;
 
-      const table = el(`
-        <table>
-          <thead>
-            <tr>
-              <th>Employee</th>
-              <th>Description</th>
-              <th>Trip</th>
-              <th>Category</th>
-              <th class="num">Amount</th>
-              <th>Submitted</th>
-              <th class="num">Actions</th>
-            </tr>
-          </thead>
-          <tbody></tbody>
-        </table>`);
+        if (!items.length) {
+          if (q) {
+            contentEl.replaceChildren(el(`
+              <div class="empty">
+                <h3>No matching expense approvals</h3>
+                <p>No submitted expenses match "${esc(q)}". Clear search to see all approvals.</p>
+              </div>`));
+          } else {
+            contentEl.replaceChildren(el(`
+              <div class="empty">
+                <h3>No pending expense approvals</h3>
+                <p>All expense entries in your reporting tree have been reviewed.</p>
+              </div>`));
+          }
+          return;
+        }
 
-      const tbody = table.querySelector('tbody');
-      for (const x of data) {
-        const row = el(`
-          <tr class="clickable">
-            <td>
-              <div class="cell-primary">${esc(x.employee_name)}</div>
-              <div class="cell-sub">${esc(x.employee_code)}</div>
-            </td>
-            <td><div class="medium">${esc(x.description)}</div></td>
-            <td><button class="btn quiet sm" type="button" data-view-trip title="View trip">${esc(x.trip_destination || 'Trip')}</button></td>
-            <td><span class="pill off capitalize">${esc(x.category)}</span></td>
-            <td class="tabular num medium">${esc(x.amount)} ${esc(x.currency)}</td>
-            <td class="tabular type-label-01">${fmtWhen(x.submitted_at)}</td>
-            <td class="num nowrap">
-              <button class="btn sm ghost" data-view-receipt title="View attached receipts">${x.bill_count ? `Receipts (${x.bill_count})` : 'Receipts'}</button>
-              <button class="btn sm" data-approve>Approve</button>
-              <button class="btn sm danger" data-reject>Reject</button>
-            </td>
-          </tr>`);
+        const table = el(`
+          <table>
+            <thead>
+              <tr>
+                <th>Employee</th>
+                <th>Description</th>
+                <th>Trip</th>
+                <th>Category</th>
+                <th class="num">Amount</th>
+                <th>Submitted</th>
+                <th class="num">Actions</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>`);
 
-        row.querySelector('[data-view-receipt]').addEventListener('click', () => {
-          openBillsDrawer(x, load, { id: x.trip_id });
-        });
-        row.querySelector('[data-view-trip]').addEventListener('click', () => {
-          renderTripDetailDrawer(x.trip_id, load);
-        });
-        row.addEventListener('click', (e) => {
-          if (!e.target.closest('button')) {
+        const tbody = table.querySelector('tbody');
+        for (const x of items) {
+          const row = el(`
+            <tr class="clickable">
+              <td>
+                <div class="cell-primary">${esc(x.employee_name)}</div>
+                <div class="cell-sub">${esc(x.employee_code)}</div>
+              </td>
+              <td><div class="medium">${esc(x.description)}</div></td>
+              <td><button class="btn quiet sm" type="button" data-view-trip title="View trip">${esc(x.trip_destination || 'Trip')}</button></td>
+              <td><span class="pill off capitalize">${esc(x.category)}</span></td>
+              <td class="tabular num medium">${esc(x.amount)} ${esc(x.currency)}</td>
+              <td class="tabular type-label-01">${fmtWhen(x.submitted_at)}</td>
+              <td class="num nowrap">
+                <button class="btn sm ghost" data-view-receipt title="View attached receipts">${x.bill_count ? `Receipts (${x.bill_count})` : 'Receipts'}</button>
+                <button class="btn sm" data-approve>Approve</button>
+                <button class="btn sm danger" data-reject>Reject</button>
+              </td>
+            </tr>`);
+
+          row.querySelector('[data-view-receipt]').addEventListener('click', () => {
             openBillsDrawer(x, load, { id: x.trip_id });
-          }
-        });
-
-        const approveBtn = row.querySelector('[data-approve]');
-        approveBtn.addEventListener('click', async () => {
-          if (!confirm(`Approve expense "${x.description}" (${x.amount} ${x.currency}) for ${x.employee_name}?`)) return;
-          approveBtn.disabled = true;
-          try {
-            await api.post(`/expenses/${x.id}/decide`, { decision: 'approve' });
-            toast(`Expense for ${x.employee_name} approved`);
-            load();
-          } catch (err) {
-            toast(err.message, true);
-            approveBtn.disabled = false;
-          }
-        });
-
-        row.querySelector('[data-reject]').addEventListener('click', () => {
-          renderRejectModal({
-            title: `Reject Expense "${x.description}"`,
-            promptText: `Enter reason for rejecting ${x.employee_name}'s expense:`,
-            onConfirm: async (reason) => {
-              await api.post(`/expenses/${x.id}/decide`, { decision: 'reject', reason });
-              toast(`Expense for ${x.employee_name} rejected`);
-              load();
-            },
           });
-        });
+          row.querySelector('[data-view-trip]').addEventListener('click', () => {
+            renderTripDetailDrawer(x.trip_id, load);
+          });
+          row.addEventListener('click', (e) => {
+            if (!e.target.closest('button')) {
+              openBillsDrawer(x, load, { id: x.trip_id });
+            }
+          });
 
-        tbody.appendChild(row);
-      }
+          const approveBtn = row.querySelector('[data-approve]');
+          approveBtn.addEventListener('click', async () => {
+            if (!confirm(`Approve expense "${x.description}" (${x.amount} ${x.currency}) for ${x.employee_name}?`)) return;
+            approveBtn.disabled = true;
+            try {
+              await api.post(`/expenses/${x.id}/decide`, { decision: 'approve' });
+              toast(`Expense for ${x.employee_name} approved`);
+              load();
+            } catch (err) {
+              toast(err.message, true);
+              approveBtn.disabled = false;
+            }
+          });
 
-      contentEl.replaceChildren(table);
-    } catch (err) {
+          const rejectBtn = row.querySelector('[data-reject]');
+          rejectBtn.addEventListener('click', () => {
+            renderReasonModal({
+              title: `Reject Expense "${x.description}"`,
+              promptText: `Enter reason for rejecting ${x.employee_name}'s expense:`,
+              onConfirm: async (reason) => {
+                await api.post(`/expenses/${x.id}/decide`, { decision: 'reject', reason });
+                toast(`Expense for ${x.employee_name} rejected`);
+                load();
+              },
+            });
+          });
+
+          tbody.appendChild(row);
+        }
+        contentEl.replaceChildren(table);
+      };
+
+      renderCurrent();
+    } catch {
       if (token !== loadToken) return;
       contentEl.replaceChildren(el(`
         <div class="empty">
@@ -3912,49 +4491,49 @@ async function renderApprovals(main) {
   load();
 }
 
-function renderRejectModal({ title, promptText, onConfirm, confirmLabel = 'Confirm rejection', reasonLabel = 'Rejection reason', placeholder = 'Explain why this request is rejected...' }) {
-  const scrim = el(`
-    <div class="modal-scrim z-70">
-      <div class="modal-card" role="dialog" aria-modal="true">
-        <div class="py-carbon-06 px-carbon-06 border-bottom">
-          <h2 class="m-0 mb-carbon-01 type-heading-compact-02">${esc(title)}</h2>
-          <p class="m-0 type-body-01 text-tertiary">${esc(promptText)}</p>
-        </div>
-        <form class="py-carbon-06 px-carbon-06" novalidate>
-          <div class="field" data-f="reason">
-            <label>${esc(reasonLabel)}</label>
-            <textarea name="reason" rows="3" placeholder="${esc(placeholder)}" required></textarea>
-            <span class="hint">Stored permanently in the audit log and visible to the submitter.</span>
-          </div>
-          <div class="row row-end mt-carbon-05">
-            <button class="btn ghost sm" type="button" data-cancel>Cancel</button>
-            <button class="btn sm danger" type="submit" data-confirm>${esc(confirmLabel)}</button>
-          </div>
-        </form>
+function renderReasonModal({ title, promptText, onConfirm, confirmLabel = 'Confirm rejection', reasonLabel = 'Rejection reason', placeholder = 'Explain why this request is rejected...', optional = false, confirmClass = 'danger', hint = 'Stored permanently in the audit log and visible to the submitter.' }) {
+  /* A native modal <dialog>: the browser provides the top layer, focus
+   * containment, an inert page behind it, and Esc / back-gesture dismissal —
+   * so no role="dialog", aria-modal, focus trap or Esc handler is written
+   * here. It deliberately does NOT light-dismiss: this is a form holding
+   * typed text, and a stray click on the backdrop must not throw it away. */
+  const dlg = el(`
+    <dialog class="modal-card" aria-labelledby="reason-modal-title">
+      <div class="py-carbon-06 px-carbon-06 border-bottom">
+        <h2 class="m-0 mb-carbon-01 type-heading-compact-02" id="reason-modal-title">${esc(title)}</h2>
+        <p class="m-0 type-body-01 text-tertiary">${esc(promptText)}</p>
       </div>
-    </div>`);
+      <form class="py-carbon-06 px-carbon-06" novalidate>
+        <div class="field" data-f="reason">
+          <label for="reason-modal-input">${esc(reasonLabel)}</label>
+          <textarea id="reason-modal-input" name="reason" rows="3" placeholder="${esc(placeholder)}"${optional ? '' : ' required'} autofocus></textarea>
+          <span class="hint">${esc(hint)}</span>
+        </div>
+        <div class="row row-end mt-carbon-05">
+          <button class="btn ghost sm" type="button" data-cancel>Cancel</button>
+          <button class="btn sm ${confirmClass}" type="submit" data-confirm>${esc(confirmLabel)}</button>
+        </div>
+      </form>
+    </dialog>`);
 
-  document.body.appendChild(scrim);
-  const releaseFocus = trapFocus(scrim.querySelector('[role="dialog"]'));
-  const close = () => { releaseFocus(); scrim.remove(); };
-  scrim.querySelector('[data-cancel]').addEventListener('click', close);
-  scrim.addEventListener('click', (e) => { if (e.target === scrim) close(); });
+  mountDialog(dlg, { lightDismiss: false });
+  dlg.querySelector('[data-cancel]').addEventListener('click', () => dlg.close());
 
-  const form = scrim.querySelector('form');
+  const form = dlg.querySelector('form');
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const reason = form.querySelector('[name="reason"]').value.trim();
-    if (!reason) {
-      showFieldErrors(form, { reason: 'Rejection reason is required' });
+    if (!optional && !reason) {
+      showFieldErrors(form, { reason: `${reasonLabel} is required` });
       return;
     }
 
-    const confirmBtn = scrim.querySelector('[data-confirm]');
+    const confirmBtn = dlg.querySelector('[data-confirm]');
     confirmBtn.disabled = true;
 
     try {
       await onConfirm(reason);
-      close();
+      dlg.close();
     } catch (err) {
       toast(err.message, true);
       confirmBtn.disabled = false;
@@ -4038,7 +4617,11 @@ async function renderDashboard(main) {
     displaySelect.replaceChildren(...currencyRegistry.currencies.map((c) => {
       const option = document.createElement('option');
       option.value = c.code;
-      option.textContent = c.code === baseCurrency ? `${c.code} (base)` : c.code;
+      /* Same label vocabulary as every other currency picker, so the reader
+       * can always tell which country's money a code means. */
+      option.textContent = c.code === baseCurrency
+        ? `${currencyLabel(c)} (base)`
+        : currencyLabel(c);
       if (c.code === wanted) option.selected = true;
       return option;
     }));
@@ -4099,7 +4682,7 @@ async function renderDashboard(main) {
             <div class="active-trip-hero-head">
               <div>
                 <div class="row gap-carbon-02 mb-carbon-01">
-                  <span class="pill ok type-label-01">${isApprovedTrip ? 'Approved — expenses open' : 'Active trip'}</span>
+                  <span class="pill ok type-label-01">${isApprovedTrip ? 'Approved — awaiting funds' : 'Active trip'}</span>
                   <span class="type-caption-01 text-secondary">${fmtDate(activeTrip.start_date)} – ${fmtDate(activeTrip.end_date)}</span>
                   ${activeTrip.employee_name && activeTrip.employee_id !== principal.employeeId ? `<span class="type-caption-01 text-secondary">· ${esc(activeTrip.employee_name)}</span>` : ''}
                 </div>
@@ -4109,14 +4692,16 @@ async function renderDashboard(main) {
               <div class="row gap-carbon-02">
                 <button class="btn sm" data-hero-view>View trip details</button>
                 <button class="btn sm ghost" data-hero-flights>✈️ Flights &amp; Hubs</button>
-                <button class="btn sm ghost" data-hero-exp>+ Log expense</button>
+                ${!isApprovedTrip ? '<button class="btn sm ghost" data-hero-exp>+ Log expense</button>' : ''}
               </div>
             </div>
 
             <div class="active-trip-metrics">
               <div class="active-trip-metric-item">
-                <span class="type-caption-01 text-secondary mb-carbon-01">Advance disbursed</span>
-                <span class="type-heading-compact-02 tabular">${MONEY(showMoney(activeTrip.funds_base, activeTrip.funds_display), heroCur)}</span>
+                <span class="type-caption-01 text-secondary mb-carbon-01">${isApprovedTrip ? 'Requested from company' : 'Advance disbursed'}</span>
+                <span class="type-heading-compact-02 tabular">${isApprovedTrip
+                  ? MONEY(activeTrip.requested_funds_base ?? activeTrip.approved_budget_base ?? '0.00', activeTrip.base_currency || 'INR')
+                  : MONEY(showMoney(activeTrip.funds_base, activeTrip.funds_display), heroCur)}</span>
               </div>
               <div class="active-trip-metric-item">
                 <span class="type-caption-01 text-secondary mb-carbon-01">Expenses recorded</span>
@@ -4128,6 +4713,7 @@ async function renderDashboard(main) {
               </div>
             </div>
 
+            ${isApprovedTrip ? '' : `
             <div class="active-trip-progress-wrap">
               <div class="row-between type-caption-01 text-secondary">
                 <span>Advance utilization</span>
@@ -4135,6 +4721,7 @@ async function renderDashboard(main) {
               </div>
               <progress class="carbon-progress-bar" max="100" value="${pct}"></progress>
             </div>
+            `}
           </div>`);
 
         activeHero.querySelector('[data-hero-view]').addEventListener('click', () => {
@@ -4143,7 +4730,7 @@ async function renderDashboard(main) {
         activeHero.querySelector('[data-hero-flights]').addEventListener('click', () => {
           renderTripDetailDrawer(activeTrip.id, load);
         });
-        activeHero.querySelector('[data-hero-exp]').addEventListener('click', () => {
+        activeHero.querySelector('[data-hero-exp]')?.addEventListener('click', () => {
           renderExpenseFormDrawer(activeTrip.id, null, load, activeTrip.currency || 'INR');
         });
       }
@@ -4152,7 +4739,7 @@ async function renderDashboard(main) {
         <div class="tiles">
           ${stat('Trips', String(totals.trips ?? 0), totals.truncated ? `${totals.active_trips ?? 0} active · latest 500 shown` : `${totals.active_trips ?? 0} active`)}
           ${stat('Awaiting approval', String(totals.awaiting_approval ?? 0), 'budgets')}
-          ${stat('Awaiting Finance', String(totals.awaiting_reconciliation ?? 0), 'reconciliations')}
+          ${stat('Awaiting finance', String(totals.awaiting_reconciliation ?? 0), 'reconciliations')}
           ${stat('Awaiting settlement', String(totals.awaiting_settlement ?? 0), 'closed after settlement')}
           ${stat('Approved spend', showMoney(totals.spent_base, totals.spent_display), rateNote)}
           ${stat('Pending spend', showMoney(totals.pending_base, totals.pending_display), `not yet approved · ${rateNote}`)}
@@ -4370,6 +4957,14 @@ async function renderDashboard(main) {
   });
 
   load();
+  const pollTimer = setInterval(() => {
+    if (route === 'dashboard' && document.visibilityState === 'visible') {
+      api.clearCache();
+      load();
+    } else {
+      clearInterval(pollTimer);
+    }
+  }, 30000);
 }
 
 /* ============================================================ B16 · Employees */
@@ -4517,15 +5112,14 @@ async function openDrawer(employee, departments, onSaved) {
     managers = (await api.get('/employees?status=active&limit=200')).data;
   } catch { /* the field degrades to "no reporting manager" */ }
 
-  const scrim = el(`
-    <div class="drawer-scrim">
-      <div class="drawer" role="dialog" aria-modal="true">
-        <div class="drawer-head">
-          <h2>${isNew ? 'Add employee' : esc(employee.name)}</h2>
-          <p>${isNew
-            ? 'Fields marked with * are required. You can assign Admin roles below.'
-            : `${esc(employee.employee_code)} · ${esc(employee.department_name)}`}</p>
-        </div>
+  const dlg = el(`
+    <dialog class="drawer drawer-dialog" aria-labelledby="employee-drawer-title">
+      <div class="drawer-head">
+        <h2 id="employee-drawer-title">${isNew ? 'Add employee' : esc(employee.name)}</h2>
+        <p>${isNew
+          ? 'Fields marked with * are required. You can assign Admin roles below.'
+          : `${esc(employee.employee_code)} · ${esc(employee.department_name)}`}</p>
+      </div>
         <form class="drawer-body" novalidate>
           <div class="grid-2">
             <div class="field" data-f="employeeCode">
@@ -4614,27 +5208,17 @@ async function openDrawer(employee, departments, onSaved) {
           <button class="btn ghost sm" data-cancel>Cancel</button>
           <button class="btn sm" data-save>${isNew ? 'Add employee' : 'Save'}</button>
         </div>
-      </div>
-    </div>`);
+    </dialog>`);
 
-  const form = scrim.querySelector('form');
-  const releaseFocus = trapFocus(scrim.querySelector('[role="dialog"]'));
-  function onEsc(e) {
-    if (e.key === 'Escape') close();
-  }
-  const close = () => {
-    document.removeEventListener('keydown', onEsc);
-    releaseFocus();
-    scrim.remove();
-  };
+  const form = dlg.querySelector('form');
+  mountDialog(dlg, { lightDismiss: false });
+  const close = () => dlg.close();
 
-  scrim.addEventListener('click', (e) => { if (e.target === scrim) close(); });
-  scrim.querySelector('[data-cancel]').addEventListener('click', close);
-  document.addEventListener('keydown', onEsc);
+  dlg.querySelector('[data-cancel]').addEventListener('click', close);
 
   /* Role chips write through their own endpoint — separately permissioned
    * (role.manage) and separately audited (role.assign). */
-  const chips = [...scrim.querySelectorAll('[data-role]')];
+  const chips = [...dlg.querySelectorAll('[data-role]')];
   for (const chip of chips) {
     chip.addEventListener('click', () => {
       chip.setAttribute('aria-pressed', chip.getAttribute('aria-pressed') !== 'true');
@@ -4657,7 +5241,7 @@ async function openDrawer(employee, departments, onSaved) {
     }
   }
 
-  scrim.querySelector('[data-save]').addEventListener('click', async () => {
+  dlg.querySelector('[data-save]').addEventListener('click', async () => {
     clearErrors();
     const fd = new FormData(form);
     const payload = {
@@ -4674,7 +5258,7 @@ async function openDrawer(employee, departments, onSaved) {
       password: fd.get('password') || undefined,
     };
 
-    const btn = scrim.querySelector('[data-save]');
+    const btn = dlg.querySelector('[data-save]');
     btn.disabled = true;
     try {
       if (isNew) {
@@ -4707,9 +5291,9 @@ async function openDrawer(employee, departments, onSaved) {
     }
   });
 
-  scrim.querySelector('[data-toggle-status]')?.addEventListener('click', async () => {
+  dlg.querySelector('[data-toggle-status]')?.addEventListener('click', async () => {
     const next = employee.status === 'active' ? 'inactive' : 'active';
-    const btn = scrim.querySelector('[data-toggle-status]');
+    const btn = dlg.querySelector('[data-toggle-status]');
     btn.disabled = true;
     try {
       await api.patch(`/employees/${employee.id}/status`, { status: next });
@@ -4726,7 +5310,7 @@ async function openDrawer(employee, departments, onSaved) {
 
   /* Emails a single-use set-password link to the employee's own inbox. The link is
    * never shown to the Admin. */
-  scrim.querySelector('[data-invite]')?.addEventListener('click', async (e) => {
+  dlg.querySelector('[data-invite]')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
     try {
@@ -4739,18 +5323,16 @@ async function openDrawer(employee, departments, onSaved) {
     }
   });
 
-  document.body.appendChild(scrim);
   form.querySelector('input')?.focus();
 }
 
 /* ============================================================ B18 · Import */
 
 function openImport(onDone) {
-  const scrim = el(`
-    <div class="drawer-scrim">
-      <div class="drawer" role="dialog" aria-modal="true">
-        <div class="drawer-head">
-          <h2>Bulk import</h2>
+  const dlg = el(`
+    <dialog class="drawer drawer-dialog" aria-labelledby="import-drawer-title">
+      <div class="drawer-head">
+        <h2 id="import-drawer-title">Bulk import</h2>
           <p>Paste an HR export. Validate first — nothing is written until you import.</p>
         </div>
         <div class="drawer-body">
@@ -4772,14 +5354,13 @@ function openImport(onDone) {
       </div>
     </div>`);
 
-  const results = scrim.querySelector('[data-results]');
-  const textarea = scrim.querySelector('#paste');
-  const importBtn = scrim.querySelector('[data-import]');
-  const releaseFocus = trapFocus(scrim.querySelector('[role="dialog"]'));
-  const close = () => { releaseFocus(); scrim.remove(); };
+  const results = dlg.querySelector('[data-results]');
+  const textarea = dlg.querySelector('#paste');
+  const importBtn = dlg.querySelector('[data-import]');
+  mountDialog(dlg, { lightDismiss: false });
+  const close = () => dlg.close();
 
-  scrim.addEventListener('click', (e) => { if (e.target === scrim) close(); });
-  scrim.querySelector('[data-cancel]').addEventListener('click', close);
+  dlg.querySelector('[data-cancel]').addEventListener('click', close);
 
   function show(result) {
     if (result.error) {
@@ -4815,7 +5396,7 @@ function openImport(onDone) {
   }
 
   async function run(dryRun) {
-    const btn = dryRun ? scrim.querySelector('[data-validate]') : importBtn;
+    const btn = dryRun ? dlg.querySelector('[data-validate]') : importBtn;
     btn.disabled = true;
     try {
       const result = await api.post('/employees/import', { text: textarea.value, dryRun });
@@ -4832,10 +5413,9 @@ function openImport(onDone) {
     }
   }
 
-  scrim.querySelector('[data-validate]').addEventListener('click', () => run(true));
+  dlg.querySelector('[data-validate]').addEventListener('click', () => run(true));
   importBtn.addEventListener('click', () => run(false));
 
-  document.body.appendChild(scrim);
   textarea.focus();
 }
 
@@ -4906,11 +5486,10 @@ async function renderDepartments(main) {
   }
 
   view.querySelector('[data-add]').addEventListener('click', () => {
-    const scrim = el(`
-      <div class="drawer-scrim">
-        <div class="drawer" role="dialog" aria-modal="true">
-          <div class="drawer-head">
-            <h2>Add department</h2>
+    const dlg = el(`
+      <dialog class="drawer drawer-dialog" aria-labelledby="department-drawer-title">
+        <div class="drawer-head">
+          <h2 id="department-drawer-title">Add department</h2>
             <p>A cost center is created with it — spend cannot be attributed without one.</p>
           </div>
           <form class="drawer-body" novalidate>
@@ -4936,19 +5515,18 @@ async function renderDepartments(main) {
         </div>
       </div>`);
 
-    const form = scrim.querySelector('form');
-    const releaseFocus = trapFocus(scrim.querySelector('[role="dialog"]'));
-  const close = () => { releaseFocus(); scrim.remove(); };
-    scrim.addEventListener('click', (e) => { if (e.target === scrim) close(); });
-    scrim.querySelector('[data-cancel]').addEventListener('click', close);
+    const form = dlg.querySelector('form');
+    mountDialog(dlg, { lightDismiss: false });
+    const close = () => dlg.close();
+    dlg.querySelector('[data-cancel]').addEventListener('click', close);
 
-    scrim.querySelector('[data-save]').addEventListener('click', async () => {
+    dlg.querySelector('[data-save]').addEventListener('click', async () => {
       for (const f of form.querySelectorAll('.field')) {
         f.classList.remove('invalid');
         f.querySelector('.error')?.remove();
       }
       const fd = new FormData(form);
-      const btn = scrim.querySelector('[data-save]');
+      const btn = dlg.querySelector('[data-save]');
       btn.disabled = true;
       try {
         await api.post('/departments', {
@@ -4971,7 +5549,6 @@ async function renderDepartments(main) {
       }
     });
 
-    document.body.appendChild(scrim);
     form.querySelector('input').focus();
   });
 
@@ -5064,6 +5641,10 @@ async function mountAuditTab(container, token) {
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    /* A native <dialog> closes itself on Esc — if one is open, this handler
+     * must not also close the custom layer behind it: one keypress, one
+     * layer. */
+    if (document.querySelector('dialog[open]')) return;
     const manScrim = document.querySelector('.man-scrim');
     if (manScrim) {
       /* Go through the manual's own close, so its listener and the focus are
@@ -5079,7 +5660,7 @@ window.addEventListener('keydown', (e) => {
       else cameraScrim.remove();
       return;
     }
-    const scrims = document.querySelectorAll('.modal-scrim, .drawer-scrim');
+    const scrims = document.querySelectorAll('.modal-scrim');
     if (scrims.length) {
       const top = scrims[scrims.length - 1];
       const cancelBtn = top.querySelector('[data-cancel], [data-close]');
@@ -5090,6 +5671,9 @@ window.addEventListener('keydown', (e) => {
 });
 
 /* ============================================================ boot */
+
+/* The bell re-checks every minute while signed in; a quiet failure is fine. */
+setInterval(() => { if (principal) refreshNotifBadge().catch(() => {}); }, 60_000);
 
 (async function boot() {
   try {
@@ -5114,9 +5698,16 @@ window.addEventListener('keydown', (e) => {
      * here rather than at every screen that draws one. */
     loadCurrencies().catch(() => { /* the pickers fall back to what they have */ });
     loadPermissionMatrix().catch(() => { /* the manual falls back to its prose */ });
+    refreshNotifBadge().catch(() => {});
     renderApp();
   } catch {
     /* No live session — the expected path on a cold load. */
     renderLogin();
+  }
+
+  if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    });
   }
 })();

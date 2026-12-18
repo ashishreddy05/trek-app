@@ -305,9 +305,6 @@ input, select, textarea { font: inherit; color: inherit; }
 .w-44 { width: 44px; }
 .w-720 { width: min(720px, 100%); }
 .max-240 { max-width: 240px; }
-.z-55 { z-index: 55; }
-.z-70 { z-index: 70; }
-.z-80 { z-index: 80; }
 .hidden { display: none !important; }
 .screen-reader-only {
   position: absolute;
@@ -887,15 +884,10 @@ tbody tr.clickable:hover { background: var(--layer-hover); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
-.drawer-scrim {
-  position: fixed; inset: 0;
-  background: var(--overlay);
-  display: flex; justify-content: flex-end;
-  z-index: 55;
-  animation: drawer-fade var(--duration-moderate-02) ease-out;
-}
-@keyframes drawer-fade { from { opacity: 0; } to { opacity: 1; } }
-
+/* Side drawers are native <dialog> elements now — the top layer positions
+ * them (dialog.drawer-dialog in the motion block below); this class carries
+ * only their width, surface and layout. The old scrim wrapper is gone with
+ * the custom overlays. */
 .drawer {
   width: min(520px, 100%);
   background: var(--layer-01);
@@ -903,11 +895,6 @@ tbody tr.clickable:hover { background: var(--layer-hover); }
   overflow-y: auto;
   box-shadow: var(--shadow-03);
   display: flex; flex-direction: column;
-  animation: drawer-slide var(--duration-slow-01) var(--motion-ease-out);
-}
-@keyframes drawer-slide {
-  from { transform: translateX(100%); opacity: 0.6; }
-  to { transform: translateX(0); opacity: 1; }
 }
 .drawer-head {
   padding: var(--carbon-05) var(--carbon-06) var(--carbon-05);
@@ -1653,3 +1640,205 @@ progress.carbon-progress-bar::-moz-progress-bar {
   background: var(--layer-accent-01);
 }
 
+
+/* ---- notifications (the sidebar bell and its drawer) ---- */
+
+.bell-badge {
+  display: none;
+  min-width: 20px;
+  padding: 1px var(--carbon-02);
+  border-radius: var(--radius);
+  background: var(--support-error);
+  color: var(--text-inverse);
+  font-size: var(--type-label-01);
+  line-height: var(--lh-label-01);
+  text-align: center;
+}
+.bell-badge.show { display: inline-block; }
+.notif-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--carbon-03);
+  width: 100%;
+  padding: var(--carbon-04) var(--carbon-05);
+  border: 0;
+  border-bottom: 1px solid var(--border-subtle-01);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.notif-row:hover { background: var(--layer-accent-01); }
+.notif-row .grow { display: flex; flex-direction: column; gap: var(--carbon-01); }
+.notif-dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: var(--radius);
+  background: var(--border-subtle-01);
+}
+.notif-row.unread .notif-dot { background: var(--support-success); }
+/* Amber = the notification waits on the recipient's own decision (an approval
+ * or a reconciliation); green = something happened, for information. */
+.notif-row.unread .notif-dot.needs-you { background: var(--support-warning); }
+.notif-row.unread .notif-title { color: var(--text-primary); }
+.notif-title { font-size: var(--type-body-01); font-weight: 600; color: var(--text-secondary); }
+.notif-body { font-size: var(--type-body-01); color: var(--text-secondary); line-height: var(--lh-body-01); }
+.notif-when { font-size: var(--type-label-01); color: var(--text-secondary); }
+
+/* ---- global request progress ----
+ * One thin bar at the very top whenever anything is in flight, so a slow
+ * Approve or a cold fetch is never a page that just sits still. Cached reads
+ * never show it; real network work always does. */
+
+.page-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 1000;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--duration-fast-02) var(--motion-ease-out);
+}
+.page-progress.show { opacity: 1; }
+.page-progress::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 30%;
+  background: var(--support-success);
+  animation: progress-slide 1.1s var(--motion-productive) infinite;
+}
+@keyframes progress-slide {
+  0% { left: -30%; }
+  100% { left: 100%; }
+}
+
+/* ---- native modal dialogs ----
+ * <dialog> opens in the top layer; this styles its backdrop and stops scroll
+ * gestures over the backdrop or inside the dialog from chaining to the page
+ * underneath. Progressive enhancement: browsers without overscroll-behavior
+ * on non-scrollable containers keep the modal, just scroll behind it. */
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  background: var(--overlay-strong);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Scroll gestures inside a custom drawer or modal card must not scroll the
+ * page behind it — the same containment the native dialog gets above. */
+.drawer-body, .modal-card { overscroll-behavior: contain; }
+
+/* ---- dialog motion, to and from the top layer ----
+ * Entry AND exit for every native dialog, per the platform's own animation
+ * model: @starting-style defines where entry begins, the base (closed) state
+ * is what exit transitions to, and `allow-discrete` keeps the element
+ * rendered and in the top layer until the exit finishes. Replaces the old
+ * entry-only keyframes, which is why those are switched off on dialogs.
+ * Firefox/Safari have no discrete display transitions yet: entry still
+ * animates everywhere; exit is instant there — the previous behaviour. */
+
+dialog {
+  opacity: 0;
+
+  /* allow-discrete is deliberately NOT in this shorthand: browsers that
+   * cannot parse it would drop the whole declaration. */
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: var(--duration-moderate-02);
+  transition-timing-function: var(--motion-ease-out);
+  transition-behavior: allow-discrete;
+}
+dialog[open] {
+  opacity: 1;
+  @starting-style {
+    opacity: 0;
+  }
+}
+dialog.drawer-dialog, dialog.modal-card {
+  animation: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog.drawer-dialog {
+    transform: translateX(100%);
+  }
+  dialog.modal-card {
+    transform: translateY(20px) scale(0.96);
+  }
+  dialog[open].drawer-dialog {
+    transform: none;
+    @starting-style {
+      transform: translateX(100%);
+    }
+  }
+  dialog[open].modal-card {
+    transform: none;
+    @starting-style {
+      transform: translateY(20px) scale(0.96);
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  dialog {
+    transition-duration: 0.1s;
+  }
+}
+
+dialog::backdrop {
+  background: transparent;
+  transition-property: background-color, display, overlay;
+  transition-duration: var(--duration-moderate-02);
+  transition-timing-function: var(--motion-ease-out);
+  transition-behavior: allow-discrete;
+}
+dialog[open]::backdrop {
+  background: var(--overlay-strong);
+  @starting-style {
+    background: transparent;
+  }
+}
+
+/* A native <dialog> that plays the side-drawer role: pinned to the inline-end
+ * edge, full height, no UA centering. The .drawer class keeps the width,
+ * layout, shadow and slide animation; the mobile 100%-width rule above
+ * applies to it unchanged. */
+dialog.drawer-dialog {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-end: 0;
+  margin: 0;
+  height: 100dvh;
+  max-height: 100dvh;
+}
+
+/* Drawers and the width utilities: the .w-* utilities are declared early in
+ * the file, so a drawer carrying one loses the cascade to .drawer's 520px
+ * default (and .w-480 existed only in markup). These scoped rules make the
+ * intent win where a drawer names its width. */
+.drawer.w-480 { width: min(480px, 100%); }
+.drawer.w-720 { width: min(720px, 100%); }
+
+/* The sidebar must fit inside the window — brand, nav, and the footer with
+ * the user, sign-out and manual all visible — no matter how long the main
+ * content scrolls or how short the window is. Sticky keeps it on screen;
+ * the nav absorbs the squeeze and scrolls on its own. Scoped to desktop:
+ * the mobile block below 861px lays the nav out as a horizontal bar. */
+@media (min-width: 861px) {
+  .sidebar {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    max-height: 100vh;
+  }
+  .nav {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+}
+.text-warning { color: var(--support-warning); }

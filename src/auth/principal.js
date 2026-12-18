@@ -18,7 +18,7 @@ function surfaceFor(roles, isImplicitManager) {
 
 export async function resolvePrincipal(db, employeeId) {
   const row = await db.one(
-    `SELECT e.id, e.employee_code, e.name, e.work_email, e.mobile, e.designation,
+    `SELECT e.id, e.employee_code, e.name, e.work_email, e.mobile, e.home_city, e.designation,
             e.grade, e.location, e.status, e.roles,
             e.department_id, d.name AS department_name, d.head_id AS department_head_id,
             e.cost_center_id, cc.code AS cost_center_code,
@@ -60,6 +60,7 @@ export async function resolvePrincipal(db, employeeId) {
     name: row.name,
     email: row.work_email,
     mobile: row.mobile,
+    homeCity: row.home_city,
     designation: row.designation,
     grade: row.grade,
     location: row.location,

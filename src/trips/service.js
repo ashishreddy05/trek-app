@@ -7,8 +7,10 @@
  *     ▲                    │                      │                       │
  *     │                    ├──reject──▶ rejected │                       │
  *     │                    │                      │                       │
- *     └──request_changes───┴──▶ changes_requested │                       │
- *                          (edit, then resubmit)  │                       │
+ *     │                    │                 request_changes ─────────────┐
+ *     │                    │                      (amend an approved      │
+ *     └──request_changes───┴──▶ changes_requested   trip: dates moved,     │
+ *                          (edit, then resubmit)    visa delayed) ─────────┘
  *                                                    │                       │
  *   active ──submit reconciliation──▶ reconciliation_pending ──approve──▶ reconciled
  *        ▲                                          │                        │
@@ -30,9 +32,12 @@ import { tx } from '../db.js';
 import { audit, ACTIONS } from '../audit.js';
 import { validateTrip, validateBudgetLine, validateFxPlan, validateFund, WorkflowError } from './validate.js';
 import {
-  multiplyRate, sumAmounts, subtractAmounts, compareAmounts, normaliseCurrency,
+  multiplyRate, sumAmounts, subtractAmounts, compareAmounts,
 } from '../money.js';
 import { baseCurrency, assertCurrencyKnown } from '../currency/service.js';
+import {
+  recordNotification, dispatchNotificationEmails, employeesWithRole,
+} from '../notifications/service.js';
 
 /* Where a trip may go next, and who may move it. `any` in the actor column
  * means the trip's owner; `approver` means someone with the matching permission
@@ -306,7 +311,8 @@ export async function updateTrip({ id, input, actor, requestId, ip }) {
 /* ------------------------------------------------------------------ workflow */
 
 export async function submitTrip({ id, actor, requestId, ip }) {
-  return tx(async (client) => {
+  const notes = [];
+  const row = await tx(async (client) => {
     const trip = await client.one('SELECT * FROM trip WHERE id = $1 FOR UPDATE', [id]);
     if (!trip) return null;
 
@@ -376,8 +382,17 @@ export async function submitTrip({ id, actor, requestId, ip }) {
       actorIp: ip,
     });
 
+    notes.push(await recordNotification(client, {
+      recipientId: emp.manager_id, kind: 'trip.submitted',
+      title: `Trip to ${trip.destination} awaits your approval`,
+      body: `${actor.name} submitted a trip to ${trip.destination} (${String(trip.start_date).slice(0, 10)} to ${String(trip.end_date).slice(0, 10)}) with a budget of ${budgetTotal} ${trip.base_currency}, requesting ${requestedFunds} ${trip.base_currency} from the company.`,
+      entityType: 'trip', entityId: id,
+    }));
+
     return row;
   });
+  await dispatchNotificationEmails(notes);
+  return row;
 }
 
 /**
@@ -407,12 +422,19 @@ export async function decideTrip({ id, decision, reason, actor, requestId, ip })
     }
   }
 
-  return tx(async (client) => {
+  const notes = [];
+  const row = await tx(async (client) => {
     const trip = await client.one('SELECT * FROM trip WHERE id = $1 FOR UPDATE', [id]);
     if (!trip) return null;
 
-    if (trip.status !== 'submitted') {
-      throw new WorkflowError(409, 'invalid_transition', `Only a submitted trip can be decided; this trip is ${trip.status}.`);
+    /* Approve/reject answer a submission. "Request changes" is also how an
+     * approved trip is amended: the client moved the dates, the visa was
+     * delayed — the manager reopens it for editing instead of the traveller
+     * having to retype a whole trip. */
+    const reopenable = decision === 'request_changes' && trip.status === 'approved';
+    if (trip.status !== 'submitted' && !reopenable) {
+      throw new WorkflowError(409, 'invalid_transition',
+        `Only a submitted trip can be decided; this trip is ${trip.status}.`);
     }
 
     if (trip.employee_id === actor.employeeId) {
@@ -456,7 +478,7 @@ export async function decideTrip({ id, decision, reason, actor, requestId, ip })
         : decision === 'reject' ? ACTIONS.TRIP_REJECT : ACTIONS.TRIP_REQUEST_CHANGES,
       entityType: 'trip',
       entityId: id,
-      previousState: 'submitted',
+      previousState: trip.status,
       newState: newStatus,
       detail: decision === 'approve'
         ? `Trip to ${trip.destination} approved (budget ${approvedBudget} ${trip.base_currency})`
@@ -469,8 +491,25 @@ export async function decideTrip({ id, decision, reason, actor, requestId, ip })
       actorIp: ip,
     });
 
+    const kind = decision === 'approve' ? 'trip.approved'
+      : decision === 'reject' ? 'trip.rejected' : 'trip.changes_requested';
+    notes.push(await recordNotification(client, {
+      recipientId: trip.employee_id, kind,
+      title: decision === 'approve' ? `Trip to ${trip.destination} approved`
+        : decision === 'reject' ? `Trip to ${trip.destination} was not approved`
+        : `Changes requested on your trip to ${trip.destination}`,
+      body: decision === 'approve'
+        ? `${actor.name} approved your trip (${approvedBudget} ${trip.base_currency}). Funds can be issued next.`
+        : decision === 'reject'
+          ? `${actor.name} rejected the trip. Reason: ${cleanReason}`
+          : `${actor.name} asked for changes. Reason: ${cleanReason}`,
+      entityType: 'trip', entityId: id,
+    }));
+
     return row;
   });
+  await dispatchNotificationEmails(notes);
+  return row;
 }
 
 /* ------------------------------------------------------------------ budget */
@@ -674,7 +713,8 @@ export async function removeFxPlan({ tripId, planId, actor, requestId, ip }) {
  * `active`; expenses can already be recorded while it is `approved`.
  */
 export async function issueFund({ tripId, input, actor, requestId, ip }) {
-  return tx(async (client) => {
+  const notes = [];
+  const result = await tx(async (client) => {
     const trip = await client.one('SELECT * FROM trip WHERE id = $1 FOR UPDATE', [tripId]);
     if (!trip) return null;
 
@@ -715,8 +755,17 @@ export async function issueFund({ tripId, input, actor, requestId, ip }) {
       actorIp: ip,
     });
 
+    notes.push(await recordNotification(client, {
+      recipientId: trip.employee_id, kind: 'funds.issued',
+      title: `Funds issued for your trip to ${trip.destination}`,
+      body: `${actor.name} issued ${valid.amount} ${valid.currency} (${valid.kind.replace('_', ' ')}).${activated ? ' Your trip is now active and expense logging is open.' : ''}`,
+      entityType: 'trip', entityId: tripId,
+    }));
+
     return { ...row, trip_status: activated ? 'active' : trip.status };
   });
+  await dispatchNotificationEmails(notes);
+  return result;
 }
 
 /* ------------------------------------------------------------------ reconciliation */
@@ -731,7 +780,8 @@ export async function submitReconciliation({ tripId, input, actor, requestId, ip
   const note = input?.note !== undefined && input?.note !== null
     ? String(input.note).trim().slice(0, 1000) : null;
 
-  return tx(async (client) => {
+  const notes = [];
+  const row = await tx(async (client) => {
     const trip = await client.one('SELECT * FROM trip WHERE id = $1 FOR UPDATE', [tripId]);
     if (!trip) return null;
 
@@ -759,22 +809,24 @@ export async function submitReconciliation({ tripId, input, actor, requestId, ip
     const fundsBase = sumAmounts(funds.map((f) => f.base_amount));
     const expensesBase = sumAmounts(expenses.map((e) => e.base_amount));
     const balanceBase = sumAmounts([fundsBase, `-${expensesBase}`]);
+    const ownFundsBase = trip.own_funds_base ?? '0.00';
 
     const row = await client.one(
       `INSERT INTO trip_reconciliation
-         (trip_id, funds_base, expenses_base, balance_base, status, decision_note)
-       VALUES ($1, $2, $3, $4, 'pending', $5)
+         (trip_id, funds_base, expenses_base, balance_base, own_funds_base, status, decision_note)
+       VALUES ($1, $2, $3, $4, $5, 'pending', $6)
        ON CONFLICT (trip_id) DO UPDATE
          SET funds_base = EXCLUDED.funds_base,
              expenses_base = EXCLUDED.expenses_base,
              balance_base = EXCLUDED.balance_base,
+             own_funds_base = EXCLUDED.own_funds_base,
              status = 'pending',
              decision_note = EXCLUDED.decision_note,
              computed_at = now(),
              decided_by = NULL,
              decided_at = NULL
        RETURNING *`,
-      [tripId, fundsBase, expensesBase, balanceBase, note]
+      [tripId, fundsBase, expensesBase, balanceBase, ownFundsBase, note]
     );
 
     await client.query(`UPDATE trip SET status = 'reconciliation_pending' WHERE id = $1`, [tripId]);
@@ -796,8 +848,19 @@ export async function submitReconciliation({ tripId, input, actor, requestId, ip
       actorIp: ip,
     });
 
+    for (const fin of await employeesWithRole(client, 'finance')) {
+      notes.push(await recordNotification(client, {
+        recipientId: fin.id, kind: 'reconciliation.submitted',
+        title: `Reconciliation awaits Finance: trip to ${trip.destination}`,
+        body: `${actor.name} submitted the reconciliation — funds ${fundsBase}, verified spend ${expensesBase}, balance ${balanceBase} ${trip.base_currency}.`,
+        entityType: 'trip', entityId: tripId,
+      }));
+    }
+
     return row;
   });
+  await dispatchNotificationEmails(notes);
+  return row;
 }
 
 /** Finance approves or rejects a reconciliation. */
@@ -817,7 +880,8 @@ export async function decideReconciliation({ tripId, decision, reason, actor, re
     }
   }
 
-  return tx(async (client) => {
+  const notes = [];
+  const row = await tx(async (client) => {
     const trip = await client.one('SELECT * FROM trip WHERE id = $1 FOR UPDATE', [tripId]);
     if (!trip) return null;
 
@@ -865,8 +929,20 @@ export async function decideReconciliation({ tripId, decision, reason, actor, re
       actorIp: ip,
     });
 
+    notes.push(await recordNotification(client, {
+      recipientId: trip.employee_id, kind: decision === 'approve' ? 'reconciliation.approved' : 'reconciliation.rejected',
+      title: decision === 'approve' ? `Reconciliation approved: trip to ${trip.destination}`
+        : `Reconciliation sent back: trip to ${trip.destination}`,
+      body: decision === 'approve'
+        ? `${actor.name} approved the reconciliation (balance ${rec.balance_base} ${trip.base_currency}). The trip awaits settlement.`
+        : `${actor.name} sent the reconciliation back. Reason: ${cleanReason}`,
+      entityType: 'trip', entityId: tripId,
+    }));
+
     return row;
   });
+  await dispatchNotificationEmails(notes);
+  return row;
 }
 
 /** Close the trip after the money has moved. */
@@ -874,7 +950,8 @@ export async function settleTrip({ tripId, input, actor, requestId, ip }) {
   const note = input?.note !== undefined && input?.note !== null
     ? String(input.note).trim().slice(0, 1000) : null;
 
-  return tx(async (client) => {
+  const notes = [];
+  const row = await tx(async (client) => {
     const trip = await client.one('SELECT * FROM trip WHERE id = $1 FOR UPDATE', [tripId]);
     if (!trip) return null;
 
@@ -910,6 +987,15 @@ export async function settleTrip({ tripId, input, actor, requestId, ip }) {
       actorIp: ip,
     });
 
+    notes.push(await recordNotification(client, {
+      recipientId: trip.employee_id, kind: 'trip.settled',
+      title: `Trip to ${trip.destination} settled and closed`,
+      body: `${actor.name} settled the trip — balance ${rec.balance_base} ${trip.base_currency}. The trip is now closed.`,
+      entityType: 'trip', entityId: tripId,
+    }));
+
     return row;
   });
+  await dispatchNotificationEmails(notes);
+  return row;
 }

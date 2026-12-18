@@ -84,16 +84,28 @@ Revokes the current session and clears the cookie.
 Fetches the currently authenticated principal profile and permissions.
 
 ### `PATCH /api/v1/me`
-Updates the signed-in person's own contact number. Nothing else is editable here — every other field is an Admin operation.
+Updates the signed-in person's own contact number and default departure / home city. Nothing else is editable here — every other field is an Admin operation.
 * **Payload**:
   ```json
-  { "mobile": "+91 90000 00000" }
+  { "mobile": "+91 90000 00000", "homeCity": "Bengaluru, India" }
   ```
-  `mobile` is the only accepted field. A body without `mobile` is refused with `422`.
+  `mobile` and `homeCity` are the only accepted fields. A body with neither is refused with `422`.
 * **Response (200)**:
   ```json
   { "employee": { "id": "emp_1000", "mobile": "+91 90000 00000" } }
   ```
+
+### `GET /api/v1/notifications?unread=1`
+Lists the signed-in person's own notifications, newest first. `unread=1` returns only unread ones. Every workflow moment that waits on a person (trip submitted, decided, funds issued, expense decided, reconciliation submitted, settled) writes one.
+* **Response (200)**:
+  ```json
+  { "notifications": [ { "id": "ntf_…", "kind": "trip.submitted", "title": "…", "body": "…",
+                        "entity_type": "trip", "entity_id": "trp_…", "created_at": "…", "read_at": null } ],
+    "unread": 1 }
+  ```
+
+### `POST /api/v1/notifications/read`
+Marks the caller's notifications read. With `ids`, only those; without, all of them. Responds with the updated list and unread count.
 
 ### `POST /api/v1/auth/password/forgot`
 Asks for a password reset link. The response is the same whether or not the address belongs to an active account, so the endpoint cannot be used to discover who has one.
@@ -195,6 +207,9 @@ Creates a new draft trip.
   * `legs`: Optional ordered itinerary, at most 20 legs. Each leg needs `from` and `to` (non-empty, max 200 chars); `departDate` is optional and must be `YYYY-MM-DD`. An empty list means the direct origin → destination journey.
 * **Response (201)**: `{ "trip": { ... } }` — the trip row; read `GET /api/v1/trips/:id` for the `legs`.
 
+### `GET /api/v1/trips/:id/statement.csv`
+Downloads one trip's whole money story as a CSV ledger: every budget line, every fund issued, every expense (with its rate and status), then summary rows — budget total, funds issued, approved spend, and the net balance (positive = employee returns; negative = company reimburses), followed by the reconciliation balance when one exists. Guarded exactly like opening the trip: whoever can read it can export it; anyone else gets `404`.
+
 ### `GET /api/v1/trips/:id`
 Retrieves a single trip and its attached itemized expenses.
 * **Response (200)**:
@@ -233,19 +248,20 @@ Submits a draft trip for management approval.
   * Writes atomic `TRIP_SUBMIT` audit event.
 
 ### `POST /api/v1/trips/:id/decide`
-Approves or rejects a submitted trip.
+Approves, rejects, or requests changes on a trip.
 * **Payload**:
   ```json
   {
-    "decision": "approve" // or "reject"
+    "decision": "approve" // "approve" | "reject" | "request_changes"
   }
   ```
-  *(If decision is `"reject"`, `"reason"` string is required).*
+  *(`"reject"` and `"request_changes"` require a `"reason"` string.)*
 * **Rules**:
   * Caller must hold `trip.approve` covering the employee (`team` scope or `all` scope).
   * Self-approval is rejected with `403 Forbidden`.
-  * Deciding non-submitted trip returns `409 Conflict`.
-  * Writes atomic `TRIP_APPROVE` or `TRIP_REJECT` audit event.
+  * `approve` and `reject` apply to `submitted` trips only — deciding anything else returns `409 Conflict`.
+  * `request_changes` works on a `submitted` trip and reopens an `approved` one for amendment (status → `changes_requested`; the traveller edits and resubmits).
+  * Writes atomic `TRIP_APPROVE`, `TRIP_REJECT` or `TRIP_REQUEST_CHANGES` audit event.
 
 ---
 
@@ -563,3 +579,105 @@ Lists active cost centers with their associated departments.
 
 ### `GET /api/v1/audit`
 Returns the append-only audit trail with actor details and state transitions. Restricted to users with `audit.read` (Admin).
+
+---
+
+## 12. AI Assistant (Bring Your Own Key)
+
+The assistant drafts trips from a plain-words description, using the signed-in person's **own provider key**. Every route here is self-scoped (`ai.settings.read`, `ai.settings.write`, `ai.usage.read`, `ai.plan` — like the `me.*` operations): a person configures and uses their own key and sees their own usage, nobody else's. The assistant only ever *proposes* — it never touches money records, approvals or the trip state machine — and its output is validated against the trip form's own rules before it reaches the client; nonsense is dropped with a note in `warnings`.
+
+**The key is write-only.** It is stored encrypted at rest (AES-256-GCM, master key derived from the server-only `AI_SECRET` environment variable), is never returned by any API, is never logged, and is never sent anywhere except the provider the user chose. Only a masked hint (the last four characters) ever comes back, so a database dump alone reveals nothing without `AI_SECRET`. If `AI_SECRET` is not set, the server refuses to store keys at all.
+
+### `GET /api/v1/me/ai-settings`
+The caller's own assistant configuration, plus the curated provider/model catalogue the pickers draw from.
+* **Response (200)**:
+  ```json
+  {
+    "settings": {
+      "provider": "openai",
+      "providerLabel": "OpenAI",
+      "model": "gpt-4o-mini",
+      "modelLabel": "GPT-4o mini — fast and cheap",
+      "keyHint": "••••a9f3",
+      "configuredAt": "2026-11-26T09:00:00.000Z"
+    },
+    "catalogue": [
+      { "id": "openai", "label": "OpenAI",
+        "models": [ { "id": "gpt-4o-mini", "label": "GPT-4o mini — fast and cheap" } ] }
+    ],
+    "serverAcceptsKeys": true
+  }
+  ```
+* **Rules**:
+  * `settings` is `null` until the person configures the assistant.
+  * `keyHint` is the only trace of the key that ever leaves the server.
+  * `serverAcceptsKeys` is `false` when the server has no `AI_SECRET` set — in that state a key paste is refused rather than stored unsafe.
+
+### `PUT /api/v1/me/ai-settings`
+Saves the caller's provider, model and provider API key. The key is accepted once, stored encrypted, and never echoed back.
+* **Payload**:
+  ```json
+  { "provider": "openai", "model": "gpt-4o-mini", "apiKey": "sk-…" }
+  ```
+* **Rules**:
+  * `provider` and `model` must be a pair from the curated catalogue; anything else is a `422` (`validation_failed`).
+  * `apiKey` is required, at most 400 characters. It is stored encrypted (AES-256-GCM under `AI_SECRET`), never logged, and never sent anywhere except the provider it belongs to.
+  * If the server has no `AI_SECRET` configured, the request is refused (`ai_secret_missing`) — keys are never stored unprotected.
+  * The audit event records only that the settings changed (provider and model), never the key itself.
+* **Response (200)**: `{ "settings": { ... } }` — the same shape as the GET, carrying the new masked `keyHint`.
+
+### `GET /api/v1/me/ai-usage`
+The caller's own assistant calls and estimated spend.
+* **Response (200)**:
+  ```json
+  {
+    "recent": [
+      { "purpose": "trip_draft", "provider": "openai", "model": "gpt-4o-mini",
+        "promptTokens": 812, "completionTokens": 240,
+        "costUsd": "0.000266", "createdAt": "2026-11-26T09:00:00.000Z" }
+    ],
+    "totals": { "requests": 3, "promptTokens": 2436, "completionTokens": 720, "costUsd": "0.000798" },
+    "monthCostUsd": "0.000532"
+  }
+  ```
+* **Rules**:
+  * Every assistant call records its exact token counts and an **estimated** US-dollar cost computed from the providers' published prices. It is a guide to spend, not a bill.
+  * `recent` is the last 25 calls; `totals` is all time; `monthCostUsd` is the current calendar month.
+
+### `POST /api/v1/ai/plan-trip`
+Turns a plain-words trip description into a draft the user reviews. Nothing is saved by this call.
+* **Payload**:
+  ```json
+  { "text": "Client visit to Dubai 3–7 December, flying from Bengaluru, working at their Jebel Ali site. I already have ₹15000 of my own." }
+  ```
+* **Rules**:
+  * The caller must have configured a provider and key first; otherwise the request is refused with `422` (`ai_not_configured`).
+  * `text` is required, at most 2000 characters.
+  * The assistant's answer is validated against the trip form's own rules; anything invalid is dropped, never coerced, and `warnings` says what was dropped and why.
+  * The proposed `budget` lines are added to the draft only when the user saves it — the user reviews and edits everything first.
+  * The call records its token counts and estimated cost in the caller's usage.
+  * No audit entry carries the trip description or the answer: the plan is a suggestion the user has not accepted yet, and the trip's own audit trail starts when the draft is saved.
+* **Response (200)**:
+  ```json
+  {
+    "plan": {
+      "origin": "Bengaluru, India",
+      "destination": "Dubai, UAE",
+      "purpose": "Client visit at the Jebel Ali site",
+      "startDate": "2026-12-03",
+      "endDate": "2026-12-07",
+      "currency": "AED",
+      "ownFundsBase": "15000.00",
+      "legs": [
+        { "from": "Bengaluru, India", "to": "Dubai, UAE", "departDate": "2026-12-03" },
+        { "from": "Dubai, UAE", "to": "Bengaluru, India", "departDate": "2026-12-07" }
+      ],
+      "budget": [
+        { "category": "travel", "description": "Return flights BLR–DXB", "amount": "420.00", "currency": "AED" },
+        { "category": "accommodation", "description": "Hotel near Jebel Ali, 4 nights", "amount": "3200.00", "currency": "AED" }
+      ],
+      "warnings": []
+    },
+    "baseCurrency": "INR"
+  }
+  ```

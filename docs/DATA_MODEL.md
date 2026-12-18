@@ -188,6 +188,7 @@ still has one comparable number.
 * `grade` (`text`, Check `grade IN ('G1','G2','G3','G4','G5','G6')`)
 * `manager_id` (`text`, Foreign Key &rarr; `employee(id)`, Check `manager_id <> id`)
 * `location` (`text`, Nullable, Default `'Not specified'`)
+* `home_city` (`text`, Nullable) — employee's default departure city / travel origin, synced to user preferences
 * `joining_date` (`date`, Nullable)
 * `status` (`employee_status`: `'active' | 'inactive'`)
 * `roles` (`text[]`, Check roles subset of `{'employee', 'manager', 'hr_travel', 'finance', 'admin'}`)
@@ -366,6 +367,7 @@ The end-of-trip arithmetic, snapshotted once so a decision is made against a fix
 * `funds_base` (`numeric(14,2)`, NOT NULL) — sum of `trip_fund.base_amount`
 * `expenses_base` (`numeric(14,2)`, NOT NULL) — sum of **approved** `expense.base_amount`
 * `balance_base` (`numeric(14,2)`, NOT NULL) — `funds_base - expenses_base`; positive means the traveller returns money, negative means the company reimburses
+* `own_funds_base` (`numeric(14,2)`, NOT NULL, Default `0`) — snapshotted personal funds carried by the employee
 * `status` (`reconciliation_status`: `'pending' | 'approved' | 'rejected'`)
 * `computed_at` (`timestamptz`, Default `now()`)
 * `decided_by` (`text`, Foreign Key &rarr; `employee(id)`)
@@ -374,6 +376,40 @@ The end-of-trip arithmetic, snapshotted once so a decision is made against a fix
 * `settled_by` (`text`, Foreign Key &rarr; `employee(id)`)
 * `settled_at` (`timestamptz`)
 * `settlement_note` (`text`, Nullable)
+
+#### `notification`
+The in-app bell, written inside the same transaction as the workflow change it describes. Records first, delivery second: the sidebar reads these rows, and email is a best-effort mirror after commit (stamped by `emailed_at`).
+* `id` (`text`, Primary Key, Default `'ntf_' || encode(gen_random_bytes(8), 'hex')`)
+* `recipient_id` (`text`, NOT NULL, Foreign Key &rarr; `employee(id)`)
+* `kind` (`text`, NOT NULL) — `trip.submitted` | `trip.approved` | `trip.rejected` | `trip.changes_requested` | `funds.issued` | `expense.submitted` | `expense.approved` | `expense.rejected` | `reconciliation.submitted` | `reconciliation.approved` | `reconciliation.rejected` | `trip.settled`
+* `title` / `body` (`text`, NOT NULL) — human-readable English
+* `entity_type` / `entity_id` (`text`, Nullable) — the thing it is about (`trip`)
+* `created_at` (`timestamptz`, Default `now()`)
+* `read_at` (`timestamptz`, Nullable)
+* `emailed_at` (`timestamptz`, Nullable)
+* Index: `notification_recipient_idx` on `(recipient_id, created_at DESC)`
+
+#### `ai_setting`
+The signed-in person's own AI assistant configuration — one row per person. The provider key is write-only over HTTP: it is accepted once, stored encrypted (AES-256-GCM, master key derived from the server-only `AI_SECRET` environment variable), and only the masked hint ever comes back. The key is never returned by any API, never logged, and never sent anywhere except the provider the user chose. A database dump alone reveals nothing without `AI_SECRET`; if `AI_SECRET` is not set, the server refuses to store keys at all.
+* `employee_id` (`text`, Primary Key, Foreign Key &rarr; `employee(id)`)
+* `provider` (`text`, NOT NULL) — one of the curated providers (`openai`, `anthropic`, `gemini`)
+* `model` (`text`, NOT NULL) — a model id from that provider's curated list
+* `key_encrypted` (`text`, NOT NULL) — the provider API key as AES-256-GCM ciphertext (`iv ‖ auth tag ‖ ciphertext`, base64)
+* `key_hint` (`text`, NOT NULL) — the masked hint shown back: `••••` plus the last four characters of the key
+* `updated_at` (`timestamptz`, NOT NULL, Default `now()`)
+
+#### `ai_usage`
+One row per assistant call, recording its exact token counts and an estimated US-dollar cost from the providers' published prices — a spend estimate shown to the user, not a bill.
+* `id` (`text`, Primary Key, Default `'aiu_' || encode(gen_random_bytes(8), 'hex')`)
+* `employee_id` (`text`, NOT NULL, Foreign Key &rarr; `employee(id)`)
+* `purpose` (`text`, NOT NULL) — what the call was for (`trip_draft`)
+* `provider` (`text`, NOT NULL)
+* `model` (`text`, NOT NULL)
+* `prompt_tokens` (`integer`, NOT NULL, Default `0`)
+* `completion_tokens` (`integer`, NOT NULL, Default `0`)
+* `cost_usd` (`numeric(12,6)`, NOT NULL, Default `0`) — the estimated cost in US dollars, exact decimals, no float
+* `created_at` (`timestamptz`, NOT NULL, Default `now()`)
+* Index: `ai_usage_employee_idx` on `(employee_id, created_at DESC)`
 
 ---
 
@@ -419,6 +455,9 @@ Migrations are forward-only, sequentially numbered SQL scripts located in `migra
 11. `011_global_currencies_and_rates.sql`: Expands the currency registry to all major global travel destinations (52 currencies total) and seeds standard initial market rates against INR.
 12. `012_currency_constraints_and_indexes.sql`: Sets default `company.base_currency` to `INR`, enforces foreign keys from all currency columns to `currency(code)`, and adds an index on `expense_bill(trip_id)`.
 13. `013_trip_itinerary_and_funding.sql`: Adds `trip.origin`, `trip.own_funds_base` and `trip.requested_funds_base`, and the ordered `trip_leg` itinerary table with its `(trip_id, seq)` index. Backfills the requested amount for trips that already had an approved budget.
+14. `014_employee_home_city_and_reconciliation_own_funds.sql`: Adds `employee.home_city` for persistent departure origins and `trip_reconciliation.own_funds_base` for explicit personal fund tracking in settlement reconciliations.
+15. `015_notifications.sql`: Adds the `notification` table — the in-app bell's store, written transactionally with every workflow moment that waits on a person.
+16. `016_ai_assistant.sql`: Adds the bring-your-own-key AI assistant's tables — `ai_setting` (the person's own provider and model, with the provider key stored encrypted under `AI_SECRET` and only a masked hint ever shown back) and `ai_usage` (per-call token counts and estimated US-dollar cost).
 
 ### 3.2 The currency registry
 

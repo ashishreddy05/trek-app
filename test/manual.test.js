@@ -106,7 +106,7 @@ describe('the manual is true', () => {
     const declared = new Set(['draft', 'submitted', 'approved', 'rejected']);
     for (const m of enumLine) declared.add(m.match(/'([a-z_]+)'/)[1]);
 
-    for (const state of ['Draft', 'Submitted', 'Changes requested', 'Approved', 'Rejected', 'Active', 'Awaiting Finance', 'Reconciled', 'Closed']) {
+    for (const state of ['Draft', 'Submitted', 'Changes requested', 'Approved', 'Rejected', 'Active', 'Awaiting finance', 'Reconciled', 'Closed']) {
       const key = state.toLowerCase().replace('awaiting finance', 'reconciliation_pending').replace('changes requested', 'changes_requested');
       assert.ok(declared.has(key), `the manual names the state "${state}" but the database does not have it`);
     }

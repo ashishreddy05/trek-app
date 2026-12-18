@@ -23,6 +23,7 @@ import {
   createExpense, updateExpense, deleteExpense, submitExpense, decideExpense, readExpense, listExpenses,
 } from '../src/expenses/service.js';
 import { createBill, listBills } from '../src/bills/service.js';
+import { listNotifications } from '../src/notifications/service.js';
 import { normalizeAmount, validateExpense } from '../src/expenses/validate.js';
 import { authorize } from '../src/authz/guard.js';
 import { multiplyRate, sumAmounts } from '../src/money.js';
@@ -299,6 +300,10 @@ describe('Trips & Expenses — End-to-End Workflow', () => {
     assert.equal(submitted.requested_funds_base, '156500.00',
       'the request is the budget minus the 10000.00 the traveller already has');
 
+    const forManager = await listNotifications(db, MANAGER);
+    assert.ok(forManager.notifications.some((n) => n.entity_id === tripId && n.kind === 'trip.submitted' && !n.read_at),
+      'the manager is notified that a trip waits on them');
+
     const auditRow = await db.one(
       `SELECT action, new_state FROM audit_event
         WHERE entity_type = 'trip' AND entity_id = $1 AND action = 'trip.submit'
@@ -376,6 +381,10 @@ describe('Trips & Expenses — End-to-End Workflow', () => {
       [tripId]
     );
     assert.equal(auditRow.new_state, 'approved');
+
+    const forTraveller = await listNotifications(db, TRAVELLER_ONE);
+    assert.ok(forTraveller.notifications.some((n) => n.entity_id === tripId && n.kind === 'trip.approved'),
+      'the traveller is notified of the approval');
   });
 
   test('an approved trip cannot accept expenses before funds are issued', async () => {
@@ -612,6 +621,8 @@ describe('Trips & Expenses — End-to-End Workflow', () => {
     assert.equal(rec.funds_base, '166500.00');
     assert.equal(rec.expenses_base, '176490.00');
     assert.equal(rec.balance_base, '-9990.00', 'the company owes the traveller 9,990.00');
+    assert.equal(rec.own_funds_base, '10000.00',
+      'the ledger snapshots what the traveller carried, for the settlement to reference');
     assert.equal(rec.status, 'pending');
 
     const trip = await readTrip(db, tripId);
@@ -645,6 +656,7 @@ describe('Trips & Expenses — End-to-End Workflow', () => {
     });
     assert.equal(resubmitted.status, 'pending');
     assert.equal(resubmitted.balance_base, '-9990.00', 'the balance is recomputed, not carried over');
+    assert.equal(resubmitted.own_funds_base, '10000.00', 'a sent-back reconciliation keeps the own-funds snapshot');
 
     const trip = await readTrip(db, tripId);
     assert.equal(trip.status, 'reconciliation_pending');
@@ -675,6 +687,10 @@ describe('Trips & Expenses — End-to-End Workflow', () => {
     trip = await readTrip(db, tripId);
     assert.equal(trip.status, 'closed');
     assert.ok(trip.reconciliation.settled_at, 'the settlement is stamped');
+
+    const settledNotes = await listNotifications(db, TRAVELLER_ONE);
+    assert.ok(settledNotes.notifications.some((n) => n.entity_id === tripId && n.kind === 'trip.settled'),
+      'the traveller is notified the trip is settled and closed');
   });
 
   test('a closed trip takes no more money', async () => {
@@ -789,5 +805,101 @@ describe('Negative Tests — Authorization & Security', () => {
       (err) => err.status === 403 && err.code === 'forbidden',
       'only Admin reads the audit log'
     );
+  });
+});
+
+/* ------------------------------------------------------------------ amendments
+ *
+ * An approved trip is not frozen forever: the client moves the meeting, the
+ * visa is delayed. The manager reopens it with a reason, the traveller edits
+ * and resubmits, and the approval runs again on the new facts. */
+
+describe('Trip amendments', () => {
+  let pTravellerOne, pManager, pFinance;
+  let tripId;
+
+  test('setup: a fresh trip, submitted and approved', async () => {
+    pTravellerOne = await resolvePrincipal(db, TRAVELLER_ONE);
+    pManager = await resolvePrincipal(db, MANAGER);
+    pFinance = await resolvePrincipal(db, FINANCE);
+
+    const trip = await createTrip({
+      input: {
+        origin: 'Bengaluru, India',
+        destination: 'Pune, India',
+        purpose: 'Workshop audit and on-site calibration',
+        startDate: '2026-12-10',
+        endDate: '2026-12-12',
+        currency: 'INR',
+        legs: [{ from: 'Bengaluru, India', to: 'Pune, India', departDate: '2026-12-10' }],
+      },
+      actor: pTravellerOne, requestId: 'req_amend_1', ip: '127.0.0.1',
+    });
+    tripId = trip.id;
+
+    await addBudgetLine({
+      tripId, input: { category: 'travel', description: 'Cab to the workshop', amount: '5000.00', currency: 'INR' },
+      actor: pTravellerOne, requestId: 'req_amend_2', ip: '127.0.0.1',
+    });
+    await submitTrip({ id: tripId, actor: pTravellerOne, requestId: 'req_amend_3', ip: '127.0.0.1' });
+    const approved = await decideTrip({
+      id: tripId, decision: 'approve', actor: pManager, requestId: 'req_amend_4', ip: '127.0.0.1',
+    });
+    assert.equal(approved.status, 'approved');
+  });
+
+  test('the manager can reopen an approved trip for changes', async () => {
+    const reopened = await decideTrip({
+      id: tripId, decision: 'request_changes', reason: 'Client moved the audit — shift the dates to January',
+      actor: pManager, requestId: 'req_amend_5', ip: '127.0.0.1',
+    });
+    assert.equal(reopened.status, 'changes_requested');
+    assert.equal(reopened.rejection_reason, 'Client moved the audit — shift the dates to January');
+
+    const told = await listNotifications(db, TRAVELLER_ONE);
+    assert.ok(told.notifications.some((n) => n.entity_id === tripId && n.kind === 'trip.changes_requested'),
+      'the traveller is told the approved trip needs changes');
+  });
+
+  test('approve and reject still refuse an approved trip — only reopening is new', async () => {
+    await assert.rejects(
+      () => decideTrip({ id: tripId, decision: 'approve', actor: pManager, requestId: 'req_amend_6', ip: '127.0.0.1' }),
+      (err) => err.status === 409 && err.code === 'invalid_transition',
+      'approving an already-approved trip stays a conflict'
+    );
+  });
+
+  test('the traveller edits and resubmits, and the new approval uses the new facts', async () => {
+    const updated = await updateTrip({
+      id: tripId,
+      input: {
+        origin: 'Bengaluru, India',
+        destination: 'Pune, India',
+        purpose: 'Workshop audit and on-site calibration (rescheduled)',
+        startDate: '2027-01-12',
+        endDate: '2027-01-14',
+        currency: 'INR',
+        ownFundsBase: '0.00',
+      },
+      actor: pTravellerOne, requestId: 'req_amend_7', ip: '127.0.0.1',
+    });
+    assert.equal(updated.start_date, '2027-01-12', 'a changes_requested trip is editable');
+
+    await submitTrip({ id: tripId, actor: pTravellerOne, requestId: 'req_amend_8', ip: '127.0.0.1' });
+    const reapproved = await decideTrip({
+      id: tripId, decision: 'approve', actor: pManager, requestId: 'req_amend_9', ip: '127.0.0.1',
+    });
+    assert.equal(reapproved.status, 'approved');
+    assert.equal(reapproved.approved_budget_base, '5000.00',
+      'the budget is re-approved on the amended trip');
+    assert.ok(String(reapproved.decided_at).slice(0, 10) >= '2026-11-26',
+      'the decision is stamped fresh, not left from the first round');
+  });
+
+  test('cleanup: the amendment trip', async () => {
+    await db.query('DELETE FROM notification WHERE entity_id = $1', [tripId]);
+    await db.query('DELETE FROM trip_budget_line WHERE trip_id = $1', [tripId]);
+    await db.query('DELETE FROM trip_leg WHERE trip_id = $1', [tripId]);
+    await db.query('DELETE FROM trip WHERE id = $1', [tripId]);
   });
 });

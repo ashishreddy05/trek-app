@@ -30,7 +30,7 @@ Trek completely digitalizes this workflow into a unified, zero-framework web pla
 ## 2. End-to-End Operational Lifecycle
 
 ```
-[ 1. Draft Plan ] ──> [ 2. Manager Review ] ──> [ 3. Treasury Funding ]
+[ 1. Draft plan ] ──> [ 2. Manager Review ] ──> [ 3. Treasury Funding ]
         │                       │                         │
   Itinerary, Flights,     Recursive CTE             Disburse Cash
   Budget, Forex Plan       Approval / Changes        & Load Forex Card

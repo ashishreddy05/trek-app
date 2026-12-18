@@ -56,6 +56,20 @@ export const config = {
     fromAddress: env.MAIL_FROM_ADDRESS,
     fromName: env.MAIL_FROM_NAME ?? 'Trek',
     stream: env.MAIL_STREAM,
+    /* The company's own mailbox — Gmail/Zoho with an app password. */
+    smtp: {
+      host: env.MAIL_SMTP_HOST,
+      port: int('MAIL_SMTP_PORT', 465),
+      user: env.MAIL_SMTP_USER,
+      pass: env.MAIL_SMTP_PASS,
+    },
+  },
+
+  /* Bring-your-own-key AI assistant. AI_SECRET is the master key for the
+   * users' provider keys at rest; without it, keys cannot be stored (the
+   * assistant still works for nobody, which is the safe default). */
+  ai: {
+    secret: env.AI_SECRET,
   },
 
   logging: {
@@ -69,16 +83,27 @@ export const config = {
 
 /* ---------------------------------------------------------------- boot guards */
 
-const DRIVERS = ['resend', 'postmark', 'console', 'disabled'];
+const DRIVERS = ['resend', 'postmark', 'smtp', 'console', 'disabled'];
 if (!DRIVERS.includes(config.mail.driver)) {
   throw new Error(`MAIL_DRIVER must be one of ${DRIVERS.join(', ')}; got "${config.mail.driver}".`);
 }
 if (config.mail.driver === 'console' && !isDev) {
-  throw new Error(`MAIL_DRIVER=console is refused when APP_ENV=${APP_ENV}. Use resend, postmark or disabled.`);
+  throw new Error(`MAIL_DRIVER=console is refused when APP_ENV=${APP_ENV}. Use resend, postmark, smtp or disabled.`);
 }
 if (['resend', 'postmark'].includes(config.mail.driver)) {
   required('MAIL_API_KEY');
   required('MAIL_FROM_ADDRESS');
+}
+if (config.mail.driver === 'smtp') {
+  /* 465 only: implicit TLS. The STARTTLS upgrade on 587 is a different,
+   * fiddlier protocol — use a provider's API (resend/postmark) instead. */
+  if (config.mail.smtp.port !== 465) {
+    throw new Error('MAIL_SMTP_PORT must be 465 (implicit TLS).');
+  }
+  required('MAIL_SMTP_HOST');
+  required('MAIL_SMTP_USER');
+  required('MAIL_SMTP_PASS');
+  if (!config.mail.fromAddress) config.mail.fromAddress = config.mail.smtp.user;
 }
 if (config.mail.driver === 'disabled' && !isDev) {
   process.stderr.write(JSON.stringify({

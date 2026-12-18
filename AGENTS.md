@@ -40,8 +40,8 @@ This file provides non-negotiable architectural rules, domain patterns, and oper
 * Submissions must fail with `422 Unprocessable Entity` (`code: "no_approval_route"`) if the employee has no active reporting manager.
 
 ### 1.6 Forward-Only Migrations
-* Applied migrations (`migrations/001` through `013`) are **immutable**.
-* Schema modifications must be written as new forward migrations (e.g. `migrations/014_...`).
+* Applied migrations (`migrations/001` through `016`) are **immutable**.
+* Schema modifications must be written as new forward migrations (e.g. `migrations/017_...`).
 * Never run integration tests on the production/staging Neon database. Test databases must end in `_test`.
 
 ### 1.7 Zero-Framework Philosophy
@@ -130,12 +130,14 @@ This file provides non-negotiable architectural rules, domain patterns, and oper
 │   ├── API_REFERENCE.md      # REST endpoint reference & error dictionaries
 │   ├── AUTHORIZATION_AND_SECURITY.md # Permission matrix & scoping rules
 │   └── DEVELOPMENT_AND_TESTING.md    # Local setup and test guides
-├── migrations/               # Sequential forward-only SQL migrations (001 - 013)
+├── migrations/               # Sequential forward-only SQL migrations (001 - 016)
 ├── public/                   # Vanilla frontend client (no build step)
 │   ├── app.js                # Single-page UI application logic & views
 │   ├── manual.js             # The in-app manual (workflow, capabilities, screens, messages)
 │   ├── index.html            # Application shell
+│   ├── sw.js                 # Offline shell service worker (network-first for code)
 │   ├── fonts/                # IBM Plex Sans & Mono (self-hosted)
+│   ├── brand/                # Logo and favicon assets
 │   └── styles.css            # CarbonCN tokens, the 8px grid, type, motion, components
 ├── scripts/                  # Administrative and deployment scripts
 │   ├── migrate.js            # Transactional migration runner
@@ -151,8 +153,11 @@ This file provides non-negotiable architectural rules, domain patterns, and oper
 │   ├── money.js              # Exact decimal money arithmetic (BigInt minor units)
 │   ├── auth/                 # Scrypt hashing, sessions, passwords
 │   ├── authz/                # Centralized permission guard & matrix
+│   ├── ai/                    # Bring-your-own-key AI assistant (encrypted keys, provider adapters, trip planner)
 │   ├── currency/             # Currency registry, remembered rates, conversion
 │   ├── employees/            # Employee directory & reporting services
+│   ├── mail/                 # Email drivers: Resend, Postmark, SMTP (app-password), console
+│   ├── notifications/         # The in-app bell: records written with every workflow step, email mirror
 │   ├── trips/                # Trips, budget, currency plan, funds, reconciliation
 │   ├── expenses/             # Expenses domain service & validation
 │   ├── bills/                # Receipt upload & retrieval
@@ -224,7 +229,7 @@ return tx(async (client) => {
 ```
 
 ### 3.3 Adding a Migration
-1. Name next sequential file (e.g. `migrations/014_feature_name.sql`).
+1. Name next sequential file (e.g. `migrations/017_feature_name.sql`).
 2. Write idempotent SQL.
 3. Apply locally: `npm run migrate`.
 4. Check status: `npm run migrate:status`.

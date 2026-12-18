@@ -116,7 +116,8 @@ export async function tripSummary(db, { scope, team, employeeId, display }) {
   const { clause, params } = await reportingScope(db, { scope, team, employeeId });
 
   const rows = await db.many(
-    `SELECT t.id, t.destination, t.start_date, t.end_date, t.status, t.currency, t.base_currency,
+    `SELECT t.id, t.destination, t.origin, t.own_funds_base, t.requested_funds_base,
+            t.start_date, t.end_date, t.status, t.currency, t.base_currency,
             t.approved_budget_base, t.created_at,
             e.id AS employee_id, e.name AS employee_name, e.employee_code,
             d.name AS department_name,
@@ -125,10 +126,15 @@ export async function tripSummary(db, { scope, team, employeeId, display }) {
             COALESCE(x.pending_base, 0)       AS pending_base,
             COALESCE(f.funds_base, 0)         AS funds_base,
             COALESCE(x.expense_count, 0)      AS expense_count,
-            COALESCE(bl.bill_count, 0)        AS bill_count
+            COALESCE(bl.bill_count, 0)        AS bill_count,
+            lg.legs
        FROM trip t
        JOIN employee e ON e.id = t.employee_id
        JOIN department d ON d.id = e.department_id
+       LEFT JOIN LATERAL (
+            SELECT string_agg(l.from_city || ' → ' || l.to_city, '; ' ORDER BY l.seq) AS legs
+              FROM trip_leg l WHERE l.trip_id = t.id
+       ) lg ON true
        LEFT JOIN LATERAL (
             SELECT sum(base_amount) AS budget_base FROM trip_budget_line b WHERE b.trip_id = t.id
        ) b ON true
@@ -445,12 +451,16 @@ export const EMPLOYEE_EXPORT_COLUMNS = [
 
 export const TRIP_EXPORT_COLUMNS = [
   { label: 'Trip', get: (r) => r.destination },
+  { label: 'Departure city', get: (r) => r.origin ?? '' },
+  { label: 'Itinerary legs', get: (r) => r.legs ?? '' },
   { label: 'Employee', get: (r) => r.employee_name },
   { label: 'Employee code', get: (r) => r.employee_code },
   { label: 'Department', get: (r) => r.department_name },
   { label: 'Status', get: (r) => r.status },
   { label: 'Start', get: (r) => r.start_date },
   { label: 'End', get: (r) => r.end_date },
+  { label: 'Own funds (base)', get: (r) => r.own_funds_base ?? '0.00' },
+  { label: 'Requested funds (base)', get: (r) => r.requested_funds_base ?? '' },
   { label: 'Budget (base)', get: (r) => r.budget_base ?? '0.00' },
   { label: 'Spent (base)', get: (r) => r.spent_base ?? '0.00' },
   { label: 'Variance (base)', get: (r) => r.variance_base ?? '' },

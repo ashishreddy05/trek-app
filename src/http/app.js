@@ -43,12 +43,14 @@ import {
 } from './routes.currency.js';
 import { getPermissionMatrix } from './routes.permissions.js';
 import {
-  getTrips, getTrip, postTrip, patchTrip, postSubmitTrip, postDecideTrip,
+  getTrips, getTrip, postTrip, patchTrip, postSubmitTrip, postDecideTrip, getTripStatement,
 } from './routes.trips.js';
 import {
   getExpenses, getExpense, postExpense, patchExpense, deleteExpense,
   postSubmitExpense, postDecideExpense,
 } from './routes.expenses.js';
+import { getNotifications, postNotificationsRead } from './routes.notifications.js';
+import { getMyAiSettings, putMyAiSettings, getMyAiUsage, postPlanTrip } from './routes.ai.js';
 
 const PUBLIC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'public');
 
@@ -61,6 +63,12 @@ const ROUTES = [
   ['POST',  '/api/v1/auth/password/change',   postChangePassword],
   ['GET',   '/api/v1/me',                     getMe],
   ['PATCH', '/api/v1/me',                     patchMe],
+  ['GET',   '/api/v1/notifications',           getNotifications],
+  ['POST',  '/api/v1/notifications/read',      postNotificationsRead],
+  ['GET',   '/api/v1/me/ai-settings',          getMyAiSettings],
+  ['PUT',   '/api/v1/me/ai-settings',          putMyAiSettings],
+  ['GET',   '/api/v1/me/ai-usage',             getMyAiUsage],
+  ['POST',  '/api/v1/ai/plan-trip',            postPlanTrip],
 
   ['GET',   '/api/v1/employees',              getEmployees],
   ['POST',  '/api/v1/employees',              postEmployee],
@@ -81,6 +89,7 @@ const ROUTES = [
   ['GET',    '/api/v1/trips',                 getTrips],
   ['POST',   '/api/v1/trips',                 postTrip],
   ['GET',    '/api/v1/trips/:id',             getTrip],
+  ['GET',    '/api/v1/trips/:id/statement.csv', getTripStatement],
   ['PATCH',  '/api/v1/trips/:id',             patchTrip],
   ['POST',   '/api/v1/trips/:id/submit',      postSubmitTrip],
   ['POST',   '/api/v1/trips/:id/decide',      postDecideTrip],

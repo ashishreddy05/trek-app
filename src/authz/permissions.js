@@ -93,8 +93,14 @@ export const OPERATIONS = {
   'auth.changePassword': { scopes: { self: null } },
   'auth.logout':       { scopes: { self: null } },
   'me.read':           { scopes: { self: null } },
-  'me.update':         { scopes: { self: null }, fields: ['mobile'] },
+  'me.update':         { scopes: { self: null }, fields: ['mobile', 'homeCity'] },
   'session.revokeOwn': { scopes: { self: null } },
+  'notification.read':   { scopes: { self: null } },
+  'notification.update': { scopes: { self: null } },
+  'ai.settings.read':  { scopes: { self: null } },
+  'ai.settings.write': { scopes: { self: null }, fields: ['provider', 'model', 'apiKey'] },
+  'ai.usage.read':     { scopes: { self: null } },
+  'ai.plan':           { scopes: { self: null }, fields: ['text'] },
 
   // ---- employees ----
   'employee.list':          { collection: true, scopes: { team: 'trip.read.team', all: 'employee.manage', travel: 'trip.read.all', finance: 'expense.read.all' } },

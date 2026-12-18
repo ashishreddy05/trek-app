@@ -8,6 +8,7 @@
 
 import { config } from '../config.js';
 import { log } from '../logging.js';
+import { smtpSend } from './smtp.js';
 
 const from = () => `${config.mail.fromName} <${config.mail.fromAddress}>`;
 
@@ -44,6 +45,10 @@ const drivers = {
       post('https://api.postmarkapp.com/email',
         { 'X-Postmark-Server-Token': config.mail.apiKey },
         { From: from(), To: to, Subject: subject, TextBody: text, HtmlBody: html, MessageStream: config.mail.stream ?? 'outbound' }),
+  },
+  smtp: {
+    send: ({ to, subject, text, html }) =>
+      smtpSend({ from: from(), to, subject, text, html }),
   },
 };
 

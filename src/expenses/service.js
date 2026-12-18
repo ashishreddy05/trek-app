@@ -14,6 +14,7 @@
 import { tx } from '../db.js';
 import { audit, ACTIONS } from '../audit.js';
 import { validateExpense } from './validate.js';
+import { recordNotification, dispatchNotificationEmails } from '../notifications/service.js';
 import { WorkflowError } from '../trips/validate.js';
 import { multiplyRate } from '../money.js';
 import { assertCurrencyKnown } from '../currency/service.js';
@@ -242,7 +243,8 @@ export async function deleteExpense({ id, actor, requestId, ip }) {
 }
 
 export async function submitExpense({ id, actor, requestId, ip }) {
-  return tx(async (client) => {
+  const notes = [];
+  const row = await tx(async (client) => {
     const expense = await client.one('SELECT * FROM expense WHERE id = $1 FOR UPDATE', [id]);
     if (!expense) return null;
 
@@ -294,8 +296,17 @@ export async function submitExpense({ id, actor, requestId, ip }) {
       actorIp: ip,
     });
 
+    notes.push(await recordNotification(client, {
+      recipientId: emp.manager_id, kind: 'expense.submitted',
+      title: `Expense awaits your approval: ${expense.description}`,
+      body: `${actor.name} submitted ${expense.amount} ${expense.currency} (${expense.category.replace('_', ' ')}) on the trip to ${trip.destination}.`,
+      entityType: 'trip', entityId: expense.trip_id,
+    }));
+
     return row;
   });
+  await dispatchNotificationEmails(notes);
+  return row;
 }
 
 export async function decideExpense({ id, decision, reason, actor, requestId, ip }) {
@@ -314,7 +325,8 @@ export async function decideExpense({ id, decision, reason, actor, requestId, ip
     }
   }
 
-  return tx(async (client) => {
+  const notes = [];
+  const row = await tx(async (client) => {
     const expense = await client.one('SELECT * FROM expense WHERE id = $1 FOR UPDATE', [id]);
     if (!expense) return null;
 
@@ -355,6 +367,18 @@ export async function decideExpense({ id, decision, reason, actor, requestId, ip
       actorIp: ip,
     });
 
+    notes.push(await recordNotification(client, {
+      recipientId: expense.employee_id, kind: decision === 'approve' ? 'expense.approved' : 'expense.rejected',
+      title: decision === 'approve' ? `Expense approved: ${expense.description}`
+        : `Expense not approved: ${expense.description}`,
+      body: decision === 'approve'
+        ? `${actor.name} approved your ${expense.amount} ${expense.currency} expense.`
+        : `${actor.name} rejected the expense. Reason: ${cleanReason}`,
+      entityType: 'trip', entityId: expense.trip_id,
+    }));
+
     return row;
   });
+  await dispatchNotificationEmails(notes);
+  return row;
 }

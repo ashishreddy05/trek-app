@@ -403,8 +403,28 @@ describe('HTTP API End-to-End: the pilot workflow', () => {
     assert.ok(body.employees.length >= 1);
   });
 
-  test('the report export is a CSV', async () => {
-    const res = await fetch(`${baseUrl}/api/v1/reports/export.csv?kind=employees`, {
+  test('the trip statement CSV is the whole money story of one trip', async () => {
+    const res = await fetch(`${baseUrl}/api/v1/trips/${tripId}/statement.csv`, {
+      headers: { cookie: travellerOneCookie },
+    });
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type'), /text\/csv/);
+    assert.match(res.headers.get('content-disposition'), /trek-statement-/);
+    const text = await res.text();
+    assert.match(text, /Type,Date,Description,Category,Amount,Currency,Rate to base,In base,Status/);
+    assert.match(text, /Budget line,\d{4}-\d{2}-\d{2},/, 'dates must be ISO days, not locale strings');
+    assert.match(text, /Fund issued/);
+    assert.match(text, /Expense,.*Flight ticket return/);
+    assert.match(text, /Net balance \(positive = employee returns\)/);
+
+    /* A peer must not download someone else's ledger. */
+    const theirs = await fetch(`${baseUrl}/api/v1/trips/${tripId}/statement.csv`, {
+      headers: { cookie: travellerTwoCookie },
+    });
+    assert.equal(theirs.status, 404, 'the statement follows the trip-read boundary');
+  });
+
+  test('the report export is a CSV', async () => {    const res = await fetch(`${baseUrl}/api/v1/reports/export.csv?kind=employees`, {
       headers: { cookie: managerCookie },
     });
     assert.equal(res.status, 200);

@@ -1,7 +1,7 @@
 /* Auth + /me routes. Handlers are plain (ctx) => response functions. */
 
 import { login, changePassword, requestReset, checkLink, completeLink } from '../auth/password.js';
-import { revokeSession, cookieOptions } from '../auth/session.js';
+import { revokeSession, cookieOptions, invalidatePrincipalCache } from '../auth/session.js';
 import { authorize, assertOnlyFields, rejectServerDerived } from '../authz/guard.js';
 import { tx } from '../db.js';
 import { audit, ACTIONS } from '../audit.js';
@@ -73,29 +73,52 @@ export async function getMe(ctx) {
   return { status: 200, body: { principal } };
 }
 
-/* PATCH /api/v1/me — contact number only; everything else is an Admin operation. */
+/* PATCH /api/v1/me — contact number and home city; everything else is an Admin operation. */
 export async function patchMe(ctx) {
   await authorize(ctx.db, ctx.principal, 'me.update', {}, ctx.requestId);
   rejectServerDerived(ctx.body, []);
   assertOnlyFields('me.update', ctx.body ?? {});
 
-  if (!ctx.body || !('mobile' in ctx.body)) {
+  const hasMobile = ctx.body && 'mobile' in ctx.body;
+  const hasHomeCity = ctx.body && 'homeCity' in ctx.body;
+
+  if (!hasMobile && !hasHomeCity) {
     return { status: 422, body: { error: { code: 'validation_failed', message: 'No editable fields provided.' } } };
   }
 
-  const mobileVal = ctx.body.mobile === null ? null : String(ctx.body.mobile).trim() || null;
+  const updates = [];
+  const params = [ctx.principal.employeeId];
+  const changed = [];
+
+  if (hasMobile) {
+    const mobileVal = ctx.body.mobile === null ? null : String(ctx.body.mobile).trim() || null;
+    params.push(mobileVal);
+    updates.push(`mobile = $${params.length}`);
+    changed.push('mobile');
+  }
+
+  if (hasHomeCity) {
+    const cityVal = ctx.body.homeCity === null ? null : String(ctx.body.homeCity).trim() || null;
+    params.push(cityVal);
+    updates.push(`home_city = $${params.length}`);
+    changed.push('homeCity');
+  }
 
   const row = await tx(async (db) => {
-    const updated = await db.one('UPDATE employee SET mobile = $2 WHERE id = $1 RETURNING id, mobile',
-      [ctx.principal.employeeId, mobileVal]);
+    const updated = await db.one(
+      `UPDATE employee SET ${updates.join(', ')} WHERE id = $1 RETURNING id, mobile, home_city`,
+      params
+    );
+    invalidatePrincipalCache(ctx.principal.employeeId);
+
     await audit(db, {
       actorId: ctx.principal.employeeId,
       actorLabel: ctx.principal.name,
       action: ACTIONS.EMPLOYEE_UPDATE,
       entityType: 'employee',
       entityId: ctx.principal.employeeId,
-      detail: 'Contact number updated',
-      metadata: { fields: ['mobile'] },
+      detail: `Personal profile updated — ${changed.join(', ')}`,
+      metadata: { fields: changed },
       requestId: ctx.requestId,
       actorIp: ctx.ip,
     });

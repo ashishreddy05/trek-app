@@ -16,9 +16,9 @@ Trip Creation → Budget Preparation → Approval → Fund Allocation
 
 | Stage | Who | What happens |
 | :--- | :--- | :--- |
-| Trip creation | Employee | Destination, purpose, dates, destination currency. |
-| Budget preparation | Employee | Estimated-expense lines (travel, accommodation, food, visa, SIM card, other) and the **currency plan**: cash to carry, forex card to load, the exchange rate, GST, top-up and service fees. |
-| Approval | Manager (or Finance) | Approve, reject with a reason, or **request changes** — which sends the trip back to the traveller, who edits and resubmits. |
+| Trip creation | Employee | Departure city, destination, purpose, dates, multi-city itinerary legs, destination currency, and own funds the traveller already carries. A past trip can be duplicated as a new draft instead of retyped. |
+| Budget preparation | Employee | Estimated-expense lines (travel, accommodation, food, visa, SIM card, other) and the **currency plan**: cash to carry, forex card to load, the exchange rate, GST, top-up and service fees. A currency with no rate on the trip offers the company's remembered rate in one click. |
+| Approval | Manager (or Finance) | Approve, reject with a reason, or **request changes** — which sends the trip back to the traveller, who edits and resubmits. Request changes also works on an *approved* trip: the manager reopens it for amendment when dates or plans move. |
 | Fund allocation | Finance | Cash, a forex card, or an additional tranche. The first allocation activates the trip. |
 | Daily expenses | Employee | Expenses with date, category, description, amount, currency and **payment method**, each with receipts attached. |
 | Reconciliation | Employee → Finance | The system computes funds received, actual spend, and the balance: money to return, or money the company owes. |
@@ -57,6 +57,16 @@ Trip Creation → Budget Preparation → Approval → Fund Allocation
 6. **Reporting**:
    * A dashboard of trip budgets, approvals outstanding, spend, pending settlements and employee-wise totals.
    * CSV export of the same figures, for Excel.
+   * Any single trip exports as a one-page CSV statement — every budget line, fund issued and expense with its rate, then the totals and net balance — for settlement records and reimbursements.
+
+7. **Notifications, in-app and by email**:
+   * Every workflow moment that waits on a person — trip submitted, decided, funds issued, expense decided, reconciliation submitted, settled — writes a notification in the same transaction as the state change. The sidebar bell shows the unread count, and clicking one opens the trip it is about.
+   * The same notifications mirror to work email once a mail driver is configured: the company's own mailbox over SMTP with an app password (Gmail/Zoho), Resend, or Postmark. No mail configured means the bell simply works alone.
+
+8. **Nothing is a dead end**:
+   * A rejected expense offers "Duplicate to new draft" — its facts copied into a fresh, fixable draft.
+   * A past trip duplicates as a new draft in one click, carrying the itinerary, budget and currency plan.
+   * An approved trip can be reopened for amendment when dates or plans move.
 
 ---
 
