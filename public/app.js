@@ -5705,7 +5705,7 @@ setInterval(() => { if (principal) refreshNotifBadge().catch(() => {}); }, 60_00
     renderLogin();
   }
 
-  if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     });
