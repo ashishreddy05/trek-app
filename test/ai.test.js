@@ -32,12 +32,14 @@ before(async () => {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   baseUrl = `http://127.0.0.1:${server.address().port}`;
   const hash = await hashPassword(PASSWORD);
-  await db.query(
-    `INSERT INTO password_credential (account_id, hash)
-     SELECT a.id, $2 FROM account a JOIN employee e ON e.id = a.employee_id WHERE e.work_email = $1
-     ON CONFLICT (account_id) DO UPDATE SET hash = EXCLUDED.hash`,
-    ['test.traveller.one@garageplug.test', hash]
-  );
+  for (const email of ['test.traveller.one@garageplug.test', 'test.traveller.two@garageplug.test']) {
+    await db.query(
+      `INSERT INTO password_credential (account_id, hash)
+       SELECT a.id, $2 FROM account a JOIN employee e ON e.id = a.employee_id WHERE e.work_email = $1
+       ON CONFLICT (account_id) DO UPDATE SET hash = EXCLUDED.hash`,
+      [email, hash]
+    );
+  }
   await db.query('DELETE FROM ai_setting WHERE employee_id = $1', [TRAVELLER_ONE]);
   await db.query('DELETE FROM ai_usage WHERE employee_id = $1', [TRAVELLER_ONE]);
 });
