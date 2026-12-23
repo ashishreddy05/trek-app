@@ -1355,9 +1355,9 @@ async function renderTrips(main) {
         </div>
         <button class="btn sm" data-add-trip>+ New trip</button>
       </div>
-      <div class="card p-carbon-04 mb-carbon-05 border-subtle bg-layer rounded row-between v-middle">
+      <div class="card p-carbon-04 mb-carbon-05 border-subtle bg-layer rounded row-between row-wrap">
         <div>
-          <div class="row-start gap-carbon-02 v-middle">
+          <div class="row row-wrap gap-carbon-02">
             <span class="type-body-02 strong">✈️ Flight &amp; Automotive Field Assistant</span>
             <span class="pill ok type-label-01">Live links</span>
           </div>
@@ -1986,7 +1986,7 @@ function renderAutomotiveTravelCard(trip) {
   if (!originCity) {
     return `
       <div class="card p-carbon-04 mb-carbon-05 border-subtle bg-layer rounded">
-        <div class="row-start gap-carbon-02 v-middle mb-carbon-01">
+        <div class="row row-wrap gap-carbon-02 mb-carbon-01">
           <span class="type-body-02 strong">✈️ Flight &amp; Travel Planning Assistant</span>
           <span class="pill off type-label-01">Enter Departure</span>
         </div>
@@ -1997,7 +1997,7 @@ function renderAutomotiveTravelCard(trip) {
   if (!dest) {
     return `
       <div class="card p-carbon-04 mb-carbon-05 border-subtle bg-layer rounded">
-        <div class="row-start gap-carbon-02 v-middle mb-carbon-01">
+        <div class="row row-wrap gap-carbon-02 mb-carbon-01">
           <span class="type-body-02 strong">✈️ Flight &amp; Travel Planning Assistant</span>
           <span class="pill off type-label-01">Select Destination</span>
         </div>
@@ -2044,7 +2044,7 @@ function renderAutomotiveTravelCard(trip) {
   return `
     <div class="card p-carbon-04 mb-carbon-05 border-subtle bg-layer rounded">
       <div class="row-between mb-carbon-02">
-        <div class="row-start gap-carbon-02 v-middle">
+        <div class="row row-wrap gap-carbon-02">
           <span class="type-body-02 strong">✈️ Flight &amp; Travel Planning Assistant</span>
           <span class="pill ok type-label-01">Live links</span>
         </div>
