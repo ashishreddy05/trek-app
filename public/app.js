@@ -5109,8 +5109,10 @@ async function openDrawer(employee, departments, onSaved) {
 
   let managers = [];
   try {
-    managers = (await api.get('/employees?status=active&limit=200')).data;
-  } catch { /* the field degrades to "no reporting manager" */ }
+    managers = (await api.get('/employees?status=active&limit=100')).data;
+  } catch {
+    toast('Could not load reporting managers.', true);
+  }
 
   const dlg = el(`
     <dialog class="drawer drawer-dialog" aria-labelledby="employee-drawer-title">
@@ -5166,13 +5168,13 @@ async function openDrawer(employee, departments, onSaved) {
               <input name="location" value="${esc(employee?.location ?? '')}" placeholder="e.g. Riyadh, Saudi Arabia">
             </div>
             <div class="field" data-f="managerId">
-              <label>Reporting manager <span class="opt">(optional)</span></label>
+              <label>Reporting manager <span data-manager-req class="req">*</span></label>
               <select name="managerId">
                 <option value="">— no reporting manager —</option>
                 ${managers.filter((m) => m.id !== employee?.id).map((m) =>
                   `<option value="${esc(m.id)}"${m.id === employee?.manager_id ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}
               </select>
-              <span class="hint">Routes approvals</span>
+              <span class="hint">Required for employees; routes approvals</span>
             </div>
             <div class="field" data-f="joiningDate">
               <label>Joining date <span class="opt">(optional)</span></label>
@@ -5219,9 +5221,27 @@ async function openDrawer(employee, departments, onSaved) {
   /* Role chips write through their own endpoint — separately permissioned
    * (role.manage) and separately audited (role.assign). */
   const chips = [...dlg.querySelectorAll('[data-role]')];
+  const managerReqEl = dlg.querySelector('[data-manager-req]');
+  const managerSelect = dlg.querySelector('select[name="managerId"]');
+  const isEmployeeOnly = () => {
+    const selected = chips.filter((c) => c.getAttribute('aria-pressed') === 'true')
+      .map((c) => c.dataset.role);
+    const effective = selected.length ? selected : ['employee'];
+    return effective.every((r) => r === 'employee');
+  };
+  const syncManagerRequirement = () => {
+    const required = isEmployeeOnly();
+    if (managerReqEl) {
+      managerReqEl.className = required ? 'req' : 'opt';
+      managerReqEl.textContent = required ? '*' : '(optional)';
+    }
+    if (managerSelect) managerSelect.required = required;
+  };
+  syncManagerRequirement();
   for (const chip of chips) {
     chip.addEventListener('click', () => {
       chip.setAttribute('aria-pressed', chip.getAttribute('aria-pressed') !== 'true');
+      syncManagerRequirement();
     });
   }
 
@@ -5258,26 +5278,34 @@ async function openDrawer(employee, departments, onSaved) {
       password: fd.get('password') || undefined,
     };
 
+    const nextRoles = chips.filter((c) => c.getAttribute('aria-pressed') === 'true')
+      .map((c) => c.dataset.role);
+    if (isEmployeeOnly() && !payload.managerId) {
+      showErrors({ managerId: 'Reporting manager is required for employees' });
+      return;
+    }
+
     const btn = dlg.querySelector('[data-save]');
     btn.disabled = true;
     try {
       if (isNew) {
         const res = await api.post('/employees', payload);
         const newEmp = res?.employee;
-        const nextRoles = chips.filter((c) => c.getAttribute('aria-pressed') === 'true')
-          .map((c) => c.dataset.role);
         if (newEmp?.id && nextRoles.length && (nextRoles.length !== 1 || nextRoles[0] !== 'employee')) {
           await api.patch(`/employees/${newEmp.id}/roles`, { roles: nextRoles });
         }
         toast(`${payload.name} added`);
       } else {
-        await api.patch(`/employees/${employee.id}`, payload);
-
-        const nextRoles = chips.filter((c) => c.getAttribute('aria-pressed') === 'true')
-          .map((c) => c.dataset.role);
         const prevRoles = (employee.roles ?? []).toSorted().join(',');
-        if (nextRoles.length && nextRoles.toSorted().join(',') !== prevRoles) {
+        const rolesChanged = nextRoles.length && nextRoles.toSorted().join(',') !== prevRoles;
+        if (rolesChanged && !isEmployeeOnly() && !payload.managerId) {
           await api.patch(`/employees/${employee.id}/roles`, { roles: nextRoles });
+          await api.patch(`/employees/${employee.id}`, payload);
+        } else {
+          await api.patch(`/employees/${employee.id}`, payload);
+          if (rolesChanged) {
+            await api.patch(`/employees/${employee.id}/roles`, { roles: nextRoles });
+          }
         }
         toast(`${payload.name} updated`);
       }

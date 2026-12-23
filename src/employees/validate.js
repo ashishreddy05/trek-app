@@ -93,6 +93,10 @@ export async function validateEmployee(db, input, existingId = null) {
   }
 
   /* Reporting relationships. */
+  const employeeOnly = input.roles?.length && input.roles.every((r) => r === 'employee');
+  if (employeeOnly && !input.managerId) {
+    fields.managerId = 'Reporting manager is required for employees';
+  }
   if (input.managerId) {
     if (existingId && input.managerId === existingId) {
       fields.managerId = 'An employee cannot report to themselves';

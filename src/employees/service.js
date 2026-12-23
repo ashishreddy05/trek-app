@@ -198,7 +198,7 @@ export async function updateEmployee({ id, input, actor, requestId, ip }) {
       employeeCode: before.employee_code, name: before.name, workEmail: before.work_email,
       mobile: before.mobile, departmentId: before.department_id, designation: before.designation,
       grade: before.grade, managerId: before.manager_id, costCenterId: before.cost_center_id,
-      location: before.location, joiningDate: before.joining_date,
+      location: before.location, joiningDate: before.joining_date, roles: before.roles,
       ...Object.fromEntries(Object.entries(input).filter(([k]) => k in UPDATABLE)),
     };
 
@@ -288,7 +288,7 @@ export async function updateRoles({ id, roles, actor, requestId, ip }) {
     await validateEmployee(db, {
       employeeCode: before.employee_code, name: before.name, workEmail: before.work_email,
       departmentId: before.department_id, designation: before.designation, grade: before.grade,
-      location: before.location, joiningDate: before.joining_date, roles,
+      managerId: before.manager_id, location: before.location, joiningDate: before.joining_date, roles,
     }, id);
 
     await db.query('UPDATE employee SET roles = $2 WHERE id = $1', [id, roles]);

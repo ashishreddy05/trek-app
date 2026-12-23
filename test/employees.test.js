@@ -111,6 +111,13 @@ describe('reporting relationships', () => {
   test('a valid manager passes', async () => {
     assert.equal(await fieldsFrom({ ...VALID, managerId: 'emp_t01' }), null);
   });
+
+  test('an employee-only record requires a reporting manager', async () => {
+    const fields = await fieldsFrom({ ...VALID, roles: ['employee'], managerId: null });
+    assert.equal(fields.managerId, 'Reporting manager is required for employees');
+    assert.equal(await fieldsFrom({ ...VALID, roles: ['employee'], managerId: 'emp_t01' }), null);
+    assert.equal(await fieldsFrom({ ...VALID, roles: ['employee', 'admin'], managerId: null }), null);
+  });
 });
 
 describe('grade and roles', () => {
@@ -169,7 +176,7 @@ describe('bulk import', () => {
   test('dry run validates without writing', async () => {
     const before = await db.one('SELECT count(*)::int n FROM employee');
     const r = await importEmployees({
-      text: `${header}\nGP-9101,Aisha Noor,aisha.noor@garageplug.com,Sales`,
+      text: `${header},Manager\nGP-9101,Aisha Noor,aisha.noor@garageplug.com,Sales,test.manager@garageplug.test`,
       dryRun: true,
       actor: { employeeId: 'emp_1000', name: 'Ashish Reddy' },
     });
@@ -183,9 +190,9 @@ describe('bulk import', () => {
 
   test('an unknown department fails only its own row', async () => {
     const r = await importEmployees({
-      text: `${header}\n` +
-            'GP-9102,Bad Row,bad.row@garageplug.com,Ops\n' +
-            'GP-9103,Good Row,good.row@garageplug.com,Sales',
+      text: `${header},Manager\n` +
+            'GP-9102,Bad Row,bad.row@garageplug.com,Ops,test.manager@garageplug.test\n' +
+            'GP-9103,Good Row,good.row@garageplug.com,Sales,test.manager@garageplug.test',
       dryRun: true,
       actor: { employeeId: 'emp_1000', name: 'Ashish Reddy' },
     });
@@ -223,7 +230,7 @@ describe('bulk import', () => {
 
   test('department resolves by code as well as name', async () => {
     const r = await importEmployees({
-      text: `${header}\nGP-9107,C,c@garageplug.com,SLS`,
+      text: `${header},Manager\nGP-9107,C,c@garageplug.com,SLS,test.manager@garageplug.test`,
       dryRun: true,
       actor: { employeeId: 'emp_1000', name: 'Ashish Reddy' },
     });
@@ -232,8 +239,8 @@ describe('bulk import', () => {
 
   test('a tab-separated paste is detected', async () => {
     const r = await importEmployees({
-      text: 'Employee Code\tName\tWork Email\tDepartment\n' +
-            'GP-9108\tD\td@garageplug.com\tSales',
+      text: 'Employee Code\tName\tWork Email\tDepartment\tManager\n' +
+            'GP-9108\tD\td@garageplug.com\tSales\ttest.manager@garageplug.test',
       dryRun: true,
       actor: { employeeId: 'emp_1000', name: 'Ashish Reddy' },
     });
