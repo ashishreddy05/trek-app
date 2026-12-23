@@ -19,25 +19,26 @@ const MANUAL = {
    * first five minutes & onboarding guide. */
   gettingStarted: {
     title: 'Getting started',
-    intro: 'Trek is where a business trip and its money are planned, approved, funded, spent, reconciled and settled. Designed specifically for customer success, sales, and field engineering teams conducting on-site client visits, dealership audits, and automotive workshop consultations across the globe.',
+    intro: 'Welcome to Trek — the simple place to plan a business trip, get budget approval, receive travel funds, log expenses with receipts, and settle up after you return. Start with your role below, then follow the steps.',
     steps: [
-      { t: '1. Sign in & authenticate', d: 'Use your company work email and password. Session authentication uses cryptographically secure, HttpOnly cookies with SHA-256 session token hashing. If you have forgotten your password, click “Forgot password?” on the sign-in card — a secure reset link is emailed directly to your work address.' },
-      { t: '2. Check your command center', d: 'After signing in, you land on the dashboard. It displays headline metrics (total budget in flight, active spend, issued funds, net pending balances), an Active Trip Command Center with a live fuel gauge and remaining cash in hand, and items waiting on your immediate decision. Everything is strictly scoped to what you are authorized to see — your own travel, your reporting tree, or the entire company.' },
-      { t: '3. Set your contact information \u0026 home city', d: 'Navigate to My profile. You can modify your mobile contact number and default departure/home city directly; your department, corporate grade, reporting manager, and system roles are configured by a System Administrator under Employees.' },
-      { t: '4. Create a new trip draft', d: 'Go to My trips → New trip. Enter your departure city and destination (e.g. “Dubai, UAE”, “Riyadh, Saudi Arabia”, “Detroit, USA”), business purpose, travel dates, and the primary transaction currency you will spend in. The departure city is never assumed for a trip — check any pre-filled city and correct it. For a trip through more than one city, add each itinerary leg in order, including the return leg, and record any own funds you already have for the trip in company base currency. Trek saves it as an isolated draft visible only to you until you choose to submit it.' },
-      { t: '5. Plan travel & automotive hubs', d: 'Use the built-in Travel & Automotive Field Assistant inside your trip. It generates smart pre-filled deep links to Google Flights and Skyscanner (originating from your trip’s departure city for your exact travel dates) and Google Maps links directly to automotive client clusters (such as Al Quoz & Ras Al Khor in Dubai, Riyadh Industrial City, or Detroit Metro automotive service centers).' },
-      { t: '6. Build the itemized budget', d: 'Open your trip draft and add estimated budget lines (Travel, Accommodation, Meals, Local Taxi, Visa, SIM card, Other). Every line requires a description, amount, and currency. A trip cannot be submitted without at least one budget estimate, because the budget is the formal expenditure contract your manager reviews and approves.' },
-      { t: '7. Set the currency & forex plan', d: 'For each currency you will spend in, specify how much cash you need to carry, how much should be loaded onto a corporate forex card, the exchange rate to base currency, and any associated bank charges (GST, top-up fees, card issuance charges). Trek automatically looks up and offers the latest remembered rate.' },
-      { t: '8. Sync live market forex rates', d: 'If today’s live forex rate has moved or the company rate is outdated, Finance and Admin can synchronize live market rates directly from the European Central Bank (ECB) with a single click in the Exchange Rates drawer. You can also compare rates on Google Finance in real time.' },
-      { t: '9. Submit for manager approval', d: 'Click “Submit for approval”. Trek checks your reporting hierarchy and routes the trip to your active reporting manager via recursive CTE. The trip is now locked while under review.' },
-      { t: '10. Fund disbursement & on-trip tracking', d: 'Once your manager approves the trip, Finance or Admin issues the authorized funds (cash handover and forex card loads). The first fund issuance moves the trip to Active and unlocks expense logging. Expenses can only be recorded once the trip is Active — the approval alone is not enough. As you travel, log each expense in real time, choose whether you paid via Cash, Forex Card or Personal Card, and scan paper receipts using the in-app camera or file uploader. If your own funds cover the full budget, Finance may still issue a nominal allocation to activate the trip.' },
-      { t: '11. Final reconciliation & settlement', d: 'Upon returning, submit the trip for final reconciliation. Trek compiles a 3-column ledger: Total Funds Issued vs Total Approved Expenses = Net Settlement Balance. If you spent less than your advance, you return the remaining surplus to company accounts. If you spent personal funds on company business, the company reimburses you. Finance approves the reconciliation, records the settlement, and formally closes the trip.' },
+      { t: 'If you are a Traveller (Employee)', d: 'Create a trip in My trips → + New trip, add at least one Budget line, then click Submit for approval. Wait for your manager to approve AND for Finance to issue funds (status becomes Active). Only then can you log expenses and receipts. When you are back, click Submit reconciliation.' },
+      { t: 'If you are a Manager', d: 'Open Approvals (in the top bar) to review trips and expenses from your team. Click Approve, Request changes (with a reason), or Reject (with a reason). You can also reopen an already-approved trip with Request changes if plans move before funds are issued. You can never approve your own request.' },
+      { t: 'If you are Finance', d: 'Open Approvals or My trips (Company trips view). After a manager approves a trip, click + Issue funds to hand over cash or load a forex card — this moves the trip to Active so the traveller can log expenses. After the trip ends, review the reconciliation, click Approve reconciliation, then Settle & close trip. You also manage exchange rates under Settings → Rates & FX.' },
+      { t: 'If you are an Admin', d: 'Start in Employees to add your team: pick Roles FIRST at the top of the drawer — Employee-only accounts must have a Reporting manager assigned, while Manager, Finance, Travel desk, and Admin accounts do not. Set up Departments if needed, and check Audit log anytime for the full history of changes.' },
+      { t: 'Step 1 — Sign in & set your home city', d: 'Sign in with your work email and password (use “Forgot password?” if needed). Open Settings → My profile to add your contact number, and Settings → Preferences to save your default departure/home city so Trek pre-fills it on new trips across all your devices.' },
+      { t: 'Step 2 — Plan your trip & itinerary', d: 'Go to My trips → + New trip. Check your departure city, enter your destination, business purpose, travel dates, and the currency you will spend in. For multi-city trips, add each flight leg in order (including the return leg home). If you are carrying your own money for the trip, enter it under Own funds (INR) so Finance knows to issue less. Optionally use ✨ Plan with AI if your key is set up in Settings → Preferences.' },
+      { t: 'Step 3 — Add your budget & currency plan', d: 'Open your draft trip. Under Budget, click + Add line to add estimated costs (Travel, Accommodation, Food, Visa, SIM card, Other). For any foreign currency, add it under Currency & forex plan (+ Add currency) using the remembered rate or today’s actual rate. You need at least 1 budget line before submitting.' },
+      { t: 'Step 4 — Submit & get approved', d: 'Click Submit for approval. Your trip locks while your reporting manager reviews it under Approvals → Submitted Trips. You will get a notification (in the top-bar Notifications menu, and by email if enabled) when they decide.' },
+      { t: 'Step 5 — Receive funds (unlocks expenses)', d: 'After approval, Finance or Admin clicks + Issue funds to record the cash advance or forex card load. That first fund allocation moves the trip from Approved → Active and unlocks the + Add expense button. If you need more money mid-trip, Finance can issue another top-up the same way.' },
+      { t: 'Step 6 — Log expenses & scan receipts while travelling', d: 'Open your Active trip → Expenses → + Add expense. Enter the date, description, category, exact amount, currency, and how you paid. Attach a receipt using Scan receipt (camera) or Choose file / PDF, then submit each expense for your manager to approve.' },
+      { t: 'Step 7 — Reconcile, settle & close', d: 'Once every expense is decided (approved or rejected — none left waiting), click Submit reconciliation. Trek compares Funds issued vs Approved expenses (showing any Own funds declared) and tells you who owes whom. Finance approves the reconciliation, records the final settlement reference, and closes the trip.' },
     ],
     notes: [
-      'If a trip you submit comes back with a reason, fix it and submit again. The reason is always shown to you.',
-      'If nothing you submit can be approved, you do not have an active reporting manager assigned. An Admin sets your reporting line under Employees.',
-      'The manual opens from the “?” at the foot of the sidebar, and everything in it is searchable.',
-      'Trek enforces strict snapshot immutability: once an expense or budget line is recorded, its exchange rate and base amount are permanently locked and will never be altered by future rate fluctuations.',
+      'Why can’t I add expenses yet? A trip must be Active, not just Approved. Ask Finance or Admin to click + Issue funds first.',
+      'Why is “Submit for approval” blocked? You need at least 1 budget line AND an active reporting manager assigned (ask Admin under Employees).',
+      'Why did my foreign-currency line fail? Add that currency under the trip’s Currency & forex plan first so Trek knows what exchange rate to lock in.',
+      'Why can’t I submit reconciliation yet? Every expense on the trip must be decided (Approved or Rejected) — none can still be Submitted.',
+      'The Manual (?) in the top bar works offline and searches across every section — try typing “funds”, “receipt”, “rate”, or “rejected”.',
     ],
   },
 
@@ -66,13 +67,13 @@ const MANUAL = {
           { t: 'Change your password', op: 'auth.changePassword', perms: [], where: 'My profile → Change password' },
           { t: 'Read your own record, roles and permissions', op: 'me.read', perms: [], where: 'Every screen — it decides what you see' },
           { t: 'Update your contact number and home city', op: 'me.update', perms: [], where: 'My profile → Contact number \u0026 home city' },
-          { t: 'Read your notifications', op: 'notification.read', perms: [], where: 'Sidebar → Notifications bell' },
+          { t: 'Read your notifications', op: 'notification.read', perms: [], where: 'Top bar → Notifications' },
           { t: 'Mark your notifications read', op: 'notification.update', perms: [], where: 'Notifications drawer → Mark all read, or open one' },
           { t: 'Read your AI assistant settings', op: 'ai.settings.read', perms: [], where: 'Settings → AI assistant' },
           { t: 'Save your AI provider and key', op: 'ai.settings.write', perms: [], where: 'Settings → AI assistant' },
           { t: 'Read your AI usage and estimated spend', op: 'ai.usage.read', perms: [], where: 'Settings → AI assistant' },
           { t: 'Ask the assistant to draft a trip', op: 'ai.plan', perms: [], where: 'New trip → Plan with AI' },
-          { t: 'Sign out', op: 'auth.logout', perms: [], where: 'The sidebar' },
+          { t: 'Sign out', op: 'auth.logout', perms: [], where: 'Top bar → Sign out' },
         ],
       },
       {
@@ -146,7 +147,7 @@ const MANUAL = {
           { t: 'Synchronize exchange rates with the European Central Bank', op: 'rate.sync', perms: ['rate.manage'], where: 'Exchange rates drawer → Sync live rates' },
           { t: 'Read the permission matrix', op: 'permission.matrix', perms: [], where: 'The manual’s capability tables' },
           { t: 'Read the full audit log', op: 'audit.read', perms: ['audit.read'], where: 'Audit log' },
-          { t: 'Open the manual and search it', op: null, perms: [], where: 'The ? at the foot of the sidebar' },
+          { t: 'Open the manual and search it', op: null, perms: [], where: 'Top bar → Manual ?' },
         ],
       },
     ],
@@ -176,63 +177,63 @@ const MANUAL = {
    * what unlocks next — the questions a new user actually has. */
   workflow: {
     title: 'The workflow',
-    intro: 'A business trip moves through eight deterministic stages. Money only moves forward, every decision creates an immutable audit log, and each stage unlocks exactly one capability.',
+    intro: 'Every business trip follows these 8 steps in order. Each step tells you who acts, what to click, and what unlocks next.',
     stages: [
       {
         n: 1,
-        name: 'Trip creation & smart planning',
-        who: 'Traveller (CS Rep, Sales, Field Engineer)',
-        what: 'Open My trips and create a new trip draft. Enter the departure city — never assumed by the server — destination, business purpose, travel dates, and primary currency. For a multi-city trip, add each itinerary leg (from city, to city, departure date) in order. Record any own funds you already have for the trip in company base currency. Use the integrated Travel Assistant to search Google Flights, Skyscanner, and map automotive workshop client clusters in destination cities.',
-        note: 'Saved strictly as a private draft. Invisible to managers and finance until submitted. The departure city and itinerary drive the flight searches, so the return leg belongs in the itinerary too.',
+        name: 'Create a trip draft',
+        who: 'Traveller',
+        what: 'Go to My trips → + New trip. Check your Departure city, enter Destination, business purpose, travel dates, and main currency. For multi-city trips, add each leg in order (including the return leg home). Enter any Own funds (in INR) you are carrying yourself. Click Save draft.',
+        note: 'Drafts are private — managers and Finance cannot see them yet. Use the built-in Flight & Travel Planning Assistant for pre-filled Google Flights, Skyscanner, hotel, and automotive hub links.',
       },
       {
         n: 2,
-        name: 'Budget & multi-currency planning',
+        name: 'Add budget & currency plan',
         who: 'Traveller',
-        what: 'Add itemized expense estimates across categories (Travel, Accommodation, Food, Local Taxi, Visa, SIM Card, Client Hospitality). Configure the currency plan for foreign currencies: cash advance needed, corporate forex card load, exchange rate to base currency, and bank markup/GST/top-up fees.',
-        note: 'Every foreign currency needs a remembered exchange rate. Money in company base currency (INR) needs no rate (identity 1.00000000).',
+        what: 'Open your draft trip. Under Budget, click + Add line to add estimated costs (Travel, Accommodation, Food, Visa, SIM Card, Other). For any foreign currency, add it under Currency & forex plan (+ Add currency) with cash/forex card amounts, exchange rate, and bank fees.',
+        note: 'You need at least 1 budget line to submit. Base currency (INR) needs no exchange rate. Past trips can also be copied in one click using “Duplicate as new draft”.',
       },
       {
         n: 3,
-        name: 'Managerial approval hierarchy',
-        who: 'Direct Reporting Manager (or Admin)',
-        what: 'Your reporting manager inspects the full trip itinerary, budget breakdown, and currency plan under Approvals → Submitted Trips. The manager selects one of three decisions: Approve, Request Changes (with mandatory explanatory reason), or Reject (with mandatory reason).',
-        note: 'Request changes sends the trip back to the traveller for revision and resubmission. Rejection terminates the request permanently.',
+        name: 'Submit & get manager approval',
+        who: 'Traveller → Direct Reporting Manager (or Admin)',
+        what: 'Traveller clicks Submit for approval. Manager opens Approvals → Submitted Trips and clicks Approve, Request changes (with a reason), or Reject (with a reason).',
+        note: 'Request changes unlocks the trip so the traveller can edit and resubmit. Rejection closes the trip permanently. Managers can also reopen an already-Approved trip with Request changes if plans shift before funds are issued.',
       },
       {
         n: 4,
-        name: 'Fund allocation & treasury disbursement',
-        who: 'Finance or HR / Travel Desk',
-        what: 'Following budget approval, Finance issues the authorized funds: physical cash in hand, corporate forex card loads, or intermediate travel tranches. The funding summary shows the approved budget, the traveller’s own funds, and the amount requested from the company — the budget total minus own funds, never below zero — frozen when the trip is submitted. Each allocation records the precise disbursement date, amount, currency, and payment reference.',
-        note: 'The very first fund allocation automatically activates the trip and unlocks expense logging. Until funds are issued, expenses cannot be recorded — the trip must be Active, not merely Approved. If the traveller carries their own funds, those reduce the amount requested from the company (budget minus own funds, never below zero), and are reimbursed at reconciliation.',
+        name: 'Issue travel funds (unlocks expenses)',
+        who: 'Finance or Admin',
+        what: 'Open the Approved trip and click + Issue funds (from the banner or the Funds issued section). Choose Cash, Forex card, or Other, enter the amount, currency, and reference, then save. The funding summary shows Approved budget, Own funds, and Requested funds (budget minus own funds, never below zero).',
+        note: 'The VERY FIRST fund issuance moves the trip from Approved → Active and unlocks expense logging. Need more money mid-trip? Finance can issue additional top-up tranches the same way while the trip is Active.',
       },
       {
         n: 5,
-        name: 'On-the-road expense logging & digital receipts',
-        who: 'Traveller on an active trip (funds issued)',
-        what: 'Log each expenditure as it happens: date, category, description, exact amount paid, currency, and payment method (Cash, Forex Card, Personal Card). Expenses are only available on Active trips — funds must be issued first. Capture receipts using the in-app camera scanner or file uploader. Submit each expense to your manager.',
-        note: 'The trip must be Active (funds issued) before any expense can be saved. Own-funded spend is reimbursed at reconciliation — record it the same way as any other expense. In-app receipt scanner downsizes high-resolution phone photos in browser memory before uploading.',
+        name: 'Log expenses & attach receipts',
+        who: 'Traveller (on an Active trip)',
+        what: 'Open your Active trip → Expenses → + Add expense. Enter date, description, category, exact amount, currency, and payment method. Attach a receipt via Scan receipt (camera) or Choose file / PDF. Click Submit on each expense so your manager can review it under Approvals → Submitted Expenses.',
+        note: 'Expenses cannot be added until funds are issued (status = Active). If your manager rejects an expense, click “Duplicate to new draft” to fix and resubmit it.',
       },
       {
         n: 6,
-        name: 'Trip completion & reconciliation submission',
-        who: 'Traveller',
-        what: 'Once travel concludes, submit the trip for final reconciliation. Trek compiles an exact ledger: Total Advances Issued vs Total Approved Expenses = Net Settlement Balance. Every logged expense must be decided by management before reconciliation can be submitted.',
-        note: 'A positive balance indicates surplus funds the traveller must return to the company. A negative balance indicates out-of-pocket expenses — including own funds spent on the trip — that the company must reimburse.',
+        name: 'Submit reconciliation',
+        who: 'Traveller (after the trip ends)',
+        what: 'Once every expense has been decided (Approved or Rejected — none left Submitted), open the trip and click Submit reconciliation. Trek compares Company advance issued vs Approved expenses (and displays any Own funds declared) to compute the Net settlement balance.',
+        note: 'Positive balance = unspent advance you return to the company. Negative balance = out-of-pocket spend the company reimburses to you.',
       },
       {
         n: 7,
-        name: 'Finance reconciliation audit & decision',
-        who: 'Finance / Treasury Auditor',
-        what: 'Finance audits the reconciliation ledger, inspects all attached receipts, checks currency conversions, and either approves the reconciliation or sends it back with specific audit queries.',
-        note: 'Sending back allows the traveller to attach missing invoices or rectify category classifications.',
+        name: 'Finance audit & approval',
+        who: 'Finance or Admin',
+        what: 'Open the trip in Awaiting finance status, check the reconciliation figures and attached receipts (or click Download statement for a full CSV ledger), then click Approve reconciliation or send it back with a reason.',
+        note: 'Sending back returns the trip to Active so the traveller can fix missing receipts or expenses and resubmit.',
       },
       {
         n: 8,
-        name: 'Settlement execution & immutable closure',
-        who: 'Finance & Treasury',
-        what: 'Finance records the final financial settlement (bank transfer reference for employee reimbursement, or treasury cash receipt for surplus unspent advance returned) and formally closes the trip.',
-        note: 'A closed trip is physically sealed. No additional expenses, budget lines, or fund allocations can ever be claimed against it.',
+        name: 'Settle & close the trip',
+        who: 'Finance or Admin',
+        what: 'After the money is transferred or returned, open the Reconciled trip and click Settle & close trip. Enter the payment/bank reference note and confirm.',
+        note: 'A Closed trip is permanently locked — no further expenses, budget lines, or funds can be added. Everything remains viewable and exportable.',
       },
     ],
   },
@@ -242,7 +243,7 @@ const MANUAL = {
    * permission matrix by the test suite. */
   roles: {
     title: 'Who can do what',
-    intro: 'Every role in Trek shares the same clean CarbonCN interface, but views and actions are strictly governed by centralized, deny-by-default server authorization. Permissions are verifiable cryptographic facts, not cosmetic UI hints.',
+    intro: 'Every role in Trek shares the same interface, and the server controls what each person can see and do. The table below is generated live from the server’s real permission rules.',
     matrix: [
       { role: 'Traveller', code: 'employee' },
       { role: 'Manager', code: 'manager' },
@@ -286,7 +287,7 @@ const MANUAL = {
     ],
     rows: [
       { role: 'Traveller', can: 'Create trips, prepare budgets, set multi-currency plans, log daily on-site expenses, scan paper receipts, and submit trips for manager review and post-travel reconciliation.' },
-      { role: 'Manager', can: 'Review and decide trips, budgets, and individual expense claims for all employees within their transitive reporting tree (direct reports and indirect descendents via recursive CTE).' },
+      { role: 'Manager', can: 'Review and decide trips, budgets, and individual expense claims for everyone who reports to them (directly or through someone else in their team).' },
       { role: 'Finance', can: 'Access company-wide travel records, approve trips and reconciliations organization-wide, issue advance funds (cash & forex cards), execute settlements, synchronize European Central Bank live exchange rates, and export CSV financial reports.' },
       { role: 'Travel desk', can: 'Inspect all company travel bookings, assist employees with itinerary planning, and manage travel documentation and tickets.' },
       { role: 'Admin', can: 'Manage the employee directory, assign reporting managers and departments, grant system roles, inspect immutable audit logs, configure company base currency settings, and synchronize ECB forex rates.' },
@@ -399,9 +400,9 @@ const MANUAL = {
       { q: 'rework an expense that was rejected?', steps: ['Open the rejected expense row in the trip’s Expenses section, or in My expenses.', 'Click “Duplicate to new draft”.', 'The expense form opens prefilled with the rejected expense’s date, description, category, amount, currency and payment method, saved as a fresh draft.', 'Fix what the manager flagged — the rejection reason is shown on the row.', 'Save, then submit the new draft for approval.'] },
       { q: 'record funds I am carrying myself?', steps: ['On the trip form (New trip or Edit trip), find the “Own funds” field.', 'Enter the amount you already hold in company base currency (e.g. ₹10,000).', 'Trek deducts this from the total budget to compute the amount requested from the company (Requested funds = Budget − Own funds, minimum zero).', 'Own funds are recorded as a snapshot when the trip is submitted and are reimbursed at reconciliation if spent on company business.'] },
       { q: 'issue funds to a traveller?', steps: ['Sign in as Finance or Admin.', 'Open the trip from My trips (or Approvals for company-wide view) → it must be Approved or Active.', 'Find the “Funds issued” section and click “+ Issue funds”.', 'Select the payment type (Cash / Forex card / Other), enter the amount and currency, and add a reference if available.', 'Save. The first issuance moves the trip to Active. Additional top-up tranches can be issued the same way at any time while the trip is Active.'] },
-      { q: 'see what needs me — the notification bell?', steps: ['The sidebar bell shows how many unread notifications you have; it refreshes when you act in Trek and checks every minute.', 'Click it to open the drawer: approvals waiting on you, decisions on your requests, funds issued, reconciliation and settlement events.', 'Click a notification to open the trip it is about — the notification is marked read as you go.', '“Mark all read” clears the count in one click.', 'When the server has a mail driver configured (SMTP from the company mailbox, Resend or Postmark), the same notifications are mirrored to your work email.'] },
+      { q: 'see what needs me — the notification bell?', steps: ['Notifications in the top bar shows how many unread notifications you have; it refreshes when you act in Trek and checks every minute.', 'Click it to open the drawer: approvals waiting on you, decisions on your requests, funds issued, reconciliation and settlement events.', 'Click a notification to open the trip it is about — the notification is marked read as you go.', '“Mark all read” clears the count in one click.', 'When the server has a mail driver configured (SMTP from the company mailbox, Resend or Postmark), the same notifications are mirrored to your work email.'] },
       { q: 'upload a receipt?', steps: ['Open the trip → Bills → Add receipt.', 'Choose one of two: Scan receipt uses the camera on a laptop or phone that has one, and falls back to the device camera if it does not; Choose file / PDF picks a photo or a PDF already on the device.', 'A photo is shrunk to fit 1600 pixels and turned into a JPEG in the browser, so a 10 MB phone photo becomes a few hundred kilobytes before it is sent.', 'The receipt is attached to that expense and is visible to the approver. Only the person who owns the expense can add or delete one.'] },
-      { q: 'approve a trip or an expense?', steps: ['Approvals, at the top of the sidebar.', 'Choose Submitted Trips or Submitted Expenses.', 'Approve, request changes with a reason, or reject with a reason.'] },
+      { q: 'approve a trip or an expense?', steps: ['Approvals, in the top bar.', 'Choose Submitted Trips or Submitted Expenses.', 'Approve, request changes with a reason, or reject with a reason.'] },
       { q: 'see how much a trip has left?', steps: ['Open the trip. The Budget vs actual panel shows the budget, the spend, what is pending and the funds issued — all in the base currency.', 'On your dashboard, check the Active Trip Command Center fuel gauge to see % spent and live cash in hand.'] },
       { q: 'read the numbers in dollars?', steps: ['On the dashboard, use the “Show in” control and pick USD.', 'Every figure is shown in USD with the rate that produced it and the day that rate was effective.', 'The stored amounts do not change — this is how it is shown, not a second set of books.'] },
       { q: 'close a trip?', steps: ['The trip must be over and reconciled.', 'Submit it for reconciliation from the trip.', 'Finance approves the reconciliation, then records the settlement and closes the trip.'] },
@@ -413,7 +414,8 @@ const MANUAL = {
       { q: 'update my default departure / home city?', steps: ['Go to Settings → Preferences.', 'Under “Home city / Departure base”, enter your home city (e.g. “Bengaluru, India” or “Dubai, UAE”).', 'Click out of the field. Your preference is saved to your employee record on the server and synchronizes across all your devices and sessions.', 'New trips will automatically use this as their starting departure point for flight and travel planning.'] },
       { q: 'use Trek while traveling offline or on flights?', steps: ['Trek includes an automatic Service Worker offline shell.', 'Once you load the app while online, your browser securely caches the app interface, typography, and this complete manual.', 'While offline or in airplane mode, open Trek to review your approved itinerary, flight dates, automotive workshop locations, and handbook recipes.', 'When you reconnect to Wi-Fi or mobile data, live API features and sync resume automatically.'] },
       { q: 'use the app with just the keyboard?', steps: ['Tab moves through the controls.', 'Enter activates the button or link that has focus.', 'Esc closes the topmost overlay — one press closes one layer.', 'A click outside also closes a view overlay (trip details, notifications, receipts, exchange rates), but never a form (add budget line, edit expense, currency plan, issue funds) — typed text is never lost. Use Cancel or Esc.', 'On a phone, the back gesture closes the topmost overlay the same way Esc does.'] },
-      { q: 'search and filter pending approvals?', steps: ['Navigate to Approvals in the sidebar.', 'Switch between “Submitted Trips” and “Submitted Expenses” tabs.', 'Use the toolbar search box to type an employee name, employee code (e.g. GP001), destination city, or expense description.', 'The list filters instantly in real time without reloading the page.'] },
+      { q: 'add a new employee and assign their reporting manager?', steps: ['Go to Employees → Add employee.', 'Pick Roles FIRST at the top of the drawer — this controls whether Reporting manager is required.', 'If only “Employee” is selected, Reporting manager is required (*), and the dropdown shows only non-employee-only accounts (Manager, Company admin, Finance, Travel desk).', 'Fill in Employee code, Full name, Work email, Department, Designation, and optionally Initial password, then click Add employee.'] },
+      { q: 'search and filter pending approvals?', steps: ['Navigate to Approvals in the top bar.', 'Switch between “Submitted Trips” and “Submitted Expenses” tabs.', 'Use the toolbar search box to type an employee name, employee code (e.g. GP001), destination city, or expense description.', 'The list filters instantly in real time without reloading the page.'] },
     ],
   },
 
@@ -462,7 +464,8 @@ const MANUAL = {
       { t: 'Employees', d: 'For Admin: add people, set their reporting line, department, grade and roles, and deactivate an account.' },
       { t: 'Departments', d: 'For Admin: departments, their cost centres, their head, and how many active people each has.' },
       { t: 'Audit log', d: 'For Admin: every action, with who did it, when, and what changed before and after. It cannot be edited or deleted — by anyone, including the database owner.' },
-      { t: 'Exchange rates drawer', d: 'Accessible from Dashboard or Currency plan: lists all remembered company rates, provides live European Central Bank synchronization, and allows Finance/Admin to record new daily rates.' },
+      { t: 'Notifications', d: 'In the top bar: shows your unread count and opens a drawer of workflow alerts (approvals waiting on you, decisions, funds issued, reconciliations, settlements). Click any row to jump straight to the trip, or click “Mark all read”.' },
+      { t: 'Exchange rates (Settings → Rates & FX)', d: 'Accessible from Settings → Rates & FX (or the Exchange rates drawer): lists all remembered company rates, syncs live European Central Bank rates, and lets Finance/Admin record daily rates manually.' },
       { t: 'Trip progress stepper', d: 'Inside any trip: a 5-stage Carbon progress indicator tracking 1. Draft plan → 2. Approval → 3. Funds → 4. On trip → 5. Settlement. If changes are requested or declined, the approval stage shows the rejection reason and declines forward transitions.' },
       { t: 'Receipt viewer modal', d: 'Click any attached receipt thumbnail to open the high-resolution lightbox modal with instant preview, zoom, pan, and file download.' },
       { t: 'Travel & Automotive Field Assistant', d: 'Built into every trip draft and detail card: generates pre-filled flight searches on Google Flights and Skyscanner originating from your departure city for exact travel dates, plus direct Google Maps links to regional automotive client clusters and workshop districts.' },
@@ -470,8 +473,8 @@ const MANUAL = {
       { t: 'Approvals Search Toolbar', d: 'Real-time filtering inside the Approvals workspace: search pending trip budgets and expense submissions instantly by employee name, employee code, destination, or expense description.' },
     ],
     notes: [
-      'A screen you cannot see is a permission you do not hold, not a broken app. The sidebar only offers what your role allows.',
-      'The manual opens from the “?” at the foot of the sidebar and is searchable — try “reconciliation”, “rate” or “403”.',
+      'A screen you cannot see is a permission you do not hold, not a broken app. The top bar only offers what your role allows.',
+      'The manual opens from “Manual ?” in the top bar and is searchable — try “reconciliation”, “rate” or “403”.',
     ],
   },
 
@@ -539,9 +542,29 @@ function manualIcon() {
 }
 
 /* Every section, flattened into searchable entries. */
+const MANUAL_NAV_ORDER = [
+  'gettingStarted',
+  'workflow',
+  'recipes',
+  'screens',
+  'troubleshooting',
+  'states',
+  'roles',
+  'money',
+  'currencies',
+  'glossary',
+  'catalogue',
+  'reference',
+];
+
 function manualIndex() {
   const out = [];
-  for (const [key, section] of Object.entries(MANUAL)) {
+  const keys = [
+    ...MANUAL_NAV_ORDER.filter((k) => MANUAL[k]),
+    ...Object.keys(MANUAL).filter((k) => !MANUAL_NAV_ORDER.includes(k)),
+  ];
+  for (const key of keys) {
+    const section = MANUAL[key];
     const title = section.title;
     const parts = [];
 
@@ -867,8 +890,11 @@ function openManual(section = 'gettingStarted') {
     }
   }
 
+  let currentSection = section;
+
   /* ---- a section ---- */
   function show(key) {
+    currentSection = key;
     renderNav(key);
     contentEl.innerHTML = manualBody(key);
     contentEl.scrollTop = 0;
@@ -877,7 +903,7 @@ function openManual(section = 'gettingStarted') {
   /* ---- search across every section ---- */
   function search(term) {
     const q = term.trim().toLowerCase();
-    if (!q) { show(section); return; }
+    if (!q) { show(currentSection); return; }
 
     const hits = [];
     for (const s of index) {
@@ -886,7 +912,7 @@ function openManual(section = 'gettingStarted') {
       }
     }
 
-    renderNav(section);
+    renderNav(currentSection);
     if (!hits.length) {
       contentEl.innerHTML = `
         <div class="man-empty">

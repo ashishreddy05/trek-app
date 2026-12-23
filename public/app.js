@@ -818,7 +818,7 @@ function renderApp() {
     openNotificationsDrawer();
   });
 
-  shell.querySelector('[data-manual]')?.addEventListener('click', () => openManual('workflow'));
+  shell.querySelector('[data-manual]')?.addEventListener('click', () => openManual('gettingStarted'));
 
   root.replaceChildren(shell);
   renderRoute(shell.querySelector('#main'), items);
