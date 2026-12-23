@@ -5183,7 +5183,7 @@ async function openDrawer(employee, departments, onSaved) {
               <label>Reporting manager <span data-manager-req class="req">*</span></label>
               <select name="managerId">
                 <option value="">— no reporting manager —</option>
-                ${managers.filter((m) => m.id !== employee?.id).map((m) =>
+                ${managers.filter((m) => m.id !== employee?.id && ((m.roles ?? []).some((r) => r !== 'employee') || m.id === employee?.manager_id)).map((m) =>
                   `<option value="${esc(m.id)}"${m.id === employee?.manager_id ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}
               </select>
               <span class="hint">Required for employees; routes approvals</span>
