@@ -5123,6 +5123,18 @@ async function openDrawer(employee, departments, onSaved) {
           : `${esc(employee.employee_code)} · ${esc(employee.department_name)}`}</p>
       </div>
         <form class="drawer-body" novalidate>
+          <div class="field mb-carbon-04" data-f="roles">
+            <label>Roles <span class="opt">(pick roles first — sets whether Reporting manager is required)</span></label>
+            <div class="chips">
+              ${Object.entries(ROLE_LABEL).map(([k, label]) => {
+                const pressed = isNew ? (k === 'employee') : (employee.roles ?? []).includes(k);
+                return `<button type="button" class="chip" data-role="${esc(k)}"
+                        aria-pressed="${pressed}">${esc(label)}</button>`;
+              }).join('')}
+            </div>
+            <span class="hint">${isNew ? 'Only Employee-only records require a reporting manager.' : 'Role changes are saved separately and audited on their own.'}</span>
+          </div>
+
           <div class="grid-2">
             <div class="field" data-f="employeeCode">
               <label>Employee code <span class="req">*</span></label>
@@ -5188,18 +5200,6 @@ async function openDrawer(employee, departments, onSaved) {
             <label>${isNew ? 'Initial password' : 'Reset password'} <span class="opt">(optional)</span></label>
             <input name="password" type="password" autocomplete="new-password" placeholder="${isNew ? 'Set initial password for login' : 'Leave blank to keep existing password'}">
             <span class="hint">At least 6 characters. If set, they can sign in immediately and change it anytime later.</span>
-          </div>
-
-          <div class="field mt-carbon-03" data-f="roles">
-            <label>Roles <span class="opt">(select Admin for administrator access)</span></label>
-            <div class="chips">
-              ${Object.entries(ROLE_LABEL).map(([k, label]) => {
-                const pressed = isNew ? (k === 'employee') : (employee.roles ?? []).includes(k);
-                return `<button type="button" class="chip" data-role="${esc(k)}"
-                        aria-pressed="${pressed}">${esc(label)}</button>`;
-              }).join('')}
-            </div>
-            <span class="hint">${isNew ? 'Click "Admin" to grant full company-wide administrator authority.' : 'Role changes are saved separately and audited on their own.'}</span>
           </div>
         </form>
         <div class="drawer-foot">
